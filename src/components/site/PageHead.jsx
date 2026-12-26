@@ -59,7 +59,7 @@ export function PageHead({ title, intro, crumbs, art, scene, children }) {
   return (
     <div className={cn("dark no-print relative overflow-hidden text-foreground", art && !scene ? "stage-side" : "bg-[#0a1621]")}>
       {scene && (
-        <div className="relative h-52 sm:absolute sm:inset-y-0 sm:right-0 sm:h-auto sm:w-[58%]" aria-hidden="true">
+        <div className="relative h-72 sm:absolute sm:inset-y-0 sm:right-0 sm:h-auto sm:w-[58%]" aria-hidden="true">
           <img
             src={scene.src}
             srcSet={scene.srcSet}

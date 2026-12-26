@@ -26,7 +26,7 @@ export function Brands() {
   return (
     <>
       <PageHead
-        scene={scenes["phones-dark"]}
+        scene={scenes.audio}
         title={t("Brands", "ব্র্যান্ড")}
         intro={t("Choose a brand to see its products.", "পণ্য দেখতে একটি ব্র্যান্ড বেছে নিন।")}
       />

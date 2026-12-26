@@ -106,7 +106,7 @@ export function ProductCard({ product }) {
           )}
         </Link>
         <OffBadge off={offOf(variant)} className="pointer-events-none absolute left-3 top-3 sm:left-4 sm:top-4" />
-        <div className="absolute right-1 top-1 flex flex-col sm:right-2 sm:top-2">
+        <div className="absolute right-1 top-1 flex flex-row-reverse sm:right-2 sm:flex-col sm:top-2">
           <button type="button" aria-pressed={wished} aria-label={t("Save to wishlist", "উইশলিস্টে রাখুন")} onClick={() => toggleWish(product.id)} className={cn(action, second && "group-hover:bg-white/85")}>
             <Icon icon={HeartIcon} className={cn("text-lg", wished && "fill-[#b42318] text-[#b42318]")} />
           </button>

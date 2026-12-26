@@ -81,3 +81,12 @@ export const readPhoto = (file, max = 1200) =>
     img.onerror = reject;
     img.src = URL.createObjectURL(file);
   });
+
+export const slugify = (s = "") =>
+  s
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-|-$/g, "");
+
+/** The calendar day in Bangladesh, as 2026-12-31. */
+export const dayKey = (d = new Date()) => new Date(d).toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });

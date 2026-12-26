@@ -60,7 +60,7 @@ export default function Shop({ offers = false, brandPage = false }) {
           ? brand.name
           : t("All products", "সব পণ্য");
   const intro = category ? pick(category.intro) : brand ? pick(brand.intro) : "";
-  useSeo(title, intro || undefined, { noindex: !!q });
+  useSeo((!q && pick(category?.seoTitle)) || title, (!q && pick(category?.seoText)) || intro || undefined, { noindex: !!q });
   useEffect(() => {
     if (q) {
       searched(q);

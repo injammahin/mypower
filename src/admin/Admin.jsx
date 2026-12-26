@@ -11,6 +11,7 @@ import {
   LayersIcon,
   LogOutIcon,
   MenuIcon,
+  MoonIcon,
   PackageIcon,
   PlugIcon,
   ReceiptIcon,
@@ -19,6 +20,7 @@ import {
   ShieldCheckIcon,
   StarIcon,
   StoreIcon,
+  SunIcon,
   TagIcon,
   TicketIcon,
   UserCogIcon,
@@ -126,7 +128,7 @@ function Nav() {
                 className={({ isActive }) =>
                   cn(
                     "flex items-center gap-3 border-l-2 border-transparent px-3 py-2 text-sm text-muted-foreground transition-colors hover:text-foreground",
-                    isActive && "border-teal bg-white/5 text-foreground",
+                    isActive && "border-teal bg-accent text-foreground",
                   )
                 }
               >
@@ -218,7 +220,8 @@ function GlobalSearch() {
 function TopBar({ openMenu }) {
   const navigate = useNavigate();
   const user = useStore(currentStaff);
-  const signOut = useStore((s) => s.adminSignOut);
+  const { adminSignOut: signOut, adminTheme, setAdminTheme } = useStore();
+  const night = adminTheme === "dark";
   const alerts = useAlerts();
   const total = alerts.reduce((n, a) => n + a.n, 0);
   return (
@@ -233,6 +236,9 @@ function TopBar({ openMenu }) {
           <Icon icon={ExternalLinkIcon} />
           View shop
         </Link>
+      </Button>
+      <Button variant="ghost" size="icon" aria-label={night ? "Switch to day view" : "Switch to night view"} onClick={() => setAdminTheme(night ? "light" : "dark")}>
+        <Icon icon={night ? SunIcon : MoonIcon} className="text-lg" />
       </Button>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -281,11 +287,11 @@ function TopBar({ openMenu }) {
 function SignIn() {
   const { staff, adminSignIn } = useStore();
   return (
-    <div className="dark stage grid min-h-dvh content-center text-foreground">
+    <div className="grid min-h-dvh content-center bg-muted/40">
       <div className="wrap max-w-4xl! py-12">
         <Logo />
         <h1 className="mt-10 text-3xl font-normal tracking-tight lg:text-5xl">Admin demo</h1>
-        <p className="mt-3 max-w-[60ch] text-[#b4c3cf]">
+        <p className="mt-3 max-w-[60ch] text-muted-foreground">
           Choose a role to see what that person can open and change. The live site asks each staff member for their own login and checks every action on the server.
         </p>
         <ul className="mt-8 grid gap-3 sm:grid-cols-2">
@@ -296,10 +302,10 @@ function SignIn() {
                 <button
                   type="button"
                   onClick={() => adminSignIn(u.id)}
-                  className="h-full w-full rounded-xl border border-white/15 bg-white/5 p-5 text-left transition-colors hover:border-[#22bccf]"
+                  className="h-full w-full rounded-xl border bg-card p-5 text-left transition-colors hover:border-teal"
                 >
                   <span className="block">{roles[u.role].name}</span>
-                  <span className="mt-0.5 block text-sm text-[#9fb1bf]">{roles[u.role].about}</span>
+                  <span className="mt-0.5 block text-sm text-muted-foreground">{roles[u.role].about}</span>
                 </button>
               </li>
             ))}
@@ -331,14 +337,14 @@ export default function Admin() {
   if (!user) return <SignIn />;
   return (
     <div className="lg:grid lg:grid-cols-[15.5rem_minmax(0,1fr)]">
-      <aside className="dark no-print sticky top-0 hidden h-dvh flex-col bg-[#0a1621] text-foreground lg:flex">
-        <Link to="/admin" className="flex h-16 shrink-0 items-center border-b border-white/8 px-5" aria-label="Admin dashboard">
+      <aside className="no-print sticky top-0 hidden h-dvh flex-col border-r bg-background lg:flex">
+        <Link to="/admin" className="flex h-16 shrink-0 items-center border-b px-5" aria-label="Admin dashboard">
           <Logo />
         </Link>
         <Nav />
       </aside>
       <Dialog open={menu} onOpenChange={setMenu}>
-        <SheetContent side="left" title="Admin" className="dark bg-[#0a1621]">
+        <SheetContent side="left" title="Admin">
           <Nav />
         </SheetContent>
       </Dialog>

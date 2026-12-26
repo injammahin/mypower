@@ -12,6 +12,8 @@ export function makeCatalog(categories, brands) {
   const shown = (c) => !!c?.active && (!c.parent || !!category(c.parent)?.active);
   return {
     all,
+    /** Every category with its children right after it, as the admin lists show them. */
+    tree: all.filter((c) => !c.parent).flatMap((c) => [c, ...all.filter((x) => x.parent === c.slug)]),
     allBrands,
     category,
     shown,

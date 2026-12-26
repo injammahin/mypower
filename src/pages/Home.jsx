@@ -127,7 +127,7 @@ function Hero() {
       </div>
 
       <div className="wrap relative mt-7 pb-6 lg:pb-8">
-        <div role="radiogroup" aria-label={t("Battery model", "ব্যাটারির মডেল")} className="grid grid-cols-3 gap-2 sm:gap-5 lg:mr-20">
+        <div role="radiogroup" aria-label={t("Battery model", "ব্যাটারির মডেল")} className="mr-14 grid grid-cols-3 gap-2 sm:gap-5 lg:mr-20">
           {batteries.map((b) => (
             <button
               key={b.id}

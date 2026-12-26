@@ -19,7 +19,7 @@ export const Badge = ({ tone = "default", className, ...props }) => (
 );
 
 export const Table = ({ className, ...props }) => (
-  <div className="w-full overflow-x-auto">
+  <div className="relative w-full overflow-x-auto">
     <table className={cn("w-full border-collapse text-left", className)} {...props} />
   </div>
 );

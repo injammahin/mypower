@@ -30,12 +30,26 @@ function ScrollToTop() {
   return null;
 }
 
-function App() {
-  const { lang, theme } = useStore();
+/** The shop and the admin panel each remember their own light or dark setting. The admin panel is in English only. */
+function Look() {
+  const { lang, theme: shopTheme, adminTheme } = useStore();
+  const admin = useLocation().pathname.startsWith("/admin");
+  const theme = admin ? adminTheme : shopTheme;
   useEffect(() => {
-    document.documentElement.lang = lang;
+    document.documentElement.lang = admin ? "en" : lang;
     document.documentElement.classList.toggle("dark", theme === "dark");
-  }, [lang, theme]);
+  }, [lang, theme, admin]);
+  return (
+    <Toaster
+      position="top-center"
+      richColors
+      theme={theme}
+      toastOptions={{ style: { fontFamily: "inherit", fontSize: "0.9rem", borderRadius: "1px" } }}
+    />
+  );
+}
+
+function App() {
   useEffect(() => {
     const full = () => toast.error("This browser's storage is full, so the last change will be lost when you close the tab. Use fewer or smaller photos.");
     window.addEventListener("mypower:storage-full", full);
@@ -80,12 +94,7 @@ function App() {
           <Route path="*" element={<NotFound />} />
         </Route>
       </Routes>
-      <Toaster
-        position="top-center"
-        richColors
-        theme={theme}
-        toastOptions={{ style: { fontFamily: "inherit", fontSize: "0.9rem", borderRadius: "1px" } }}
-      />
+      <Look />
     </Router>
   );
 }

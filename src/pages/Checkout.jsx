@@ -26,7 +26,7 @@ export const checkAddress = (v, r) => ({
   district: r.required(v.district),
   area: r.required(v.area),
   line: r.required(v.line),
-  phone: v.phone ? r.mobile(v.phone) : null,
+  phone: v.phone.trim() ? r.mobile(v.phone) : null,
 });
 
 export function AddressFields({ form }) {

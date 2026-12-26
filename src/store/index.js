@@ -17,7 +17,7 @@ import {
 import { attribution } from "@/lib/analytics";
 import { taka, track, uid } from "@/lib/utils";
 import { inside } from "./catalog";
-import { makeDemoOrders } from "./demoOrders";
+import { makeDemo, withDemo, withoutDemo } from "./demoData";
 import { migrate } from "./migrate";
 
 /**
@@ -69,15 +69,12 @@ export const seed = () => ({
     staff: seedStaff,
   }),
   seo: {}, // path -> { title, text }
-  orders: makeDemoOrders(seedProducts),
-  requests: [], // { kind: "enquiry" | "emi" | "warranty" | "claim", … }
-  movements: [],
-  reviews: [],
-  audit: [],
+  // orders, requests ({ kind: "enquiry" | "emi" | "warranty" | "claim", … }), reviews, movements and audit
+  ...makeDemo(seedProducts),
 });
 
 const nextOrderNo = (orders, prefix) => {
-  const last = Math.max(0, ...orders.map((o) => +o.no.split("-").at(-1) || 0));
+  const last = Math.max(0, ...orders.filter((o) => !o.demo).map((o) => +o.no.split("-").at(-1) || 0));
   return `${prefix || "MP"}-${new Date().getFullYear()}-${String(last + 1).padStart(6, "0")}`;
 };
 
@@ -245,9 +242,11 @@ export const useStore = create(
         profiles: {}, // mobile -> { name, email, addresses, consent }
         consent: null, // "yes" or "no" to analytics cookies
         admin: null, // id of the signed-in staff member
+        adminTheme: "light", // the admin panel starts white, whatever the shop is set to
 
         setLang: (lang) => set({ lang }),
         setTheme: (theme) => set({ theme }),
+        setAdminTheme: (adminTheme) => set({ adminTheme }),
         setConsent: (consent) => set({ consent }),
 
         // Cart ---------------------------------------------------------------
@@ -587,13 +586,14 @@ export const useStore = create(
           const changed = Object.keys(patch).filter((k) => JSON.stringify(patch[k]) !== JSON.stringify(s.settings[k]));
           return { patch: { settings: { ...s.settings, ...patch } }, audit: changed.length ? ["settings.update", changed.join(", ")] : undefined };
         }),
-        clearDemoOrders: staff("settings.update", (s) => ({ patch: { orders: s.orders.filter((o) => !o.demo) }, audit: ["orders.clear_demo", "Demo orders"] })),
+        clearDemo: staff("settings.update", (s) => ({ patch: withoutDemo(s) })),
+        addDemo: staff("settings.update", (s) => ({ patch: withDemo(s, seedProducts) })),
         resetDemo: staff("settings.update", (s) => ({
           patch: { ...seed(), cart: [], coupon: null, compare: [], wishlist: [], recent: [], searches: [], admin: s.admin },
         })),
       };
     },
-    { name: "mypower-demo", version: 3, storage: createJSONStorage(() => safeStorage), migrate: (state, version) => migrate(state, version, seed) },
+    { name: "mypower-demo", version: 4, storage: createJSONStorage(() => safeStorage), migrate: (state, version) => migrate(state, version, seed) },
   ),
 );
 

@@ -1,12 +1,19 @@
 import { seedProducts } from "@/data/catalogue";
+import { withDemo } from "./demoData";
 
 /**
  * Brings data saved by an older version of the demo up to date. Whatever the visitor changed stays as it was.
  * Version 2 gave the sample products real photos. Version 3 added branch stock, managed categories, roles and content.
+ * Version 4 added demo requests, reviews, stock changes and log entries next to the demo orders.
  */
 export function migrate(old, version, seed) {
   if (!old?.products) return old;
-  if (version >= 3) return old;
+  if (version >= 4) return old;
+  const state = version >= 3 ? old : toVersion3(old, seed);
+  return { ...state, ...withDemo(state, seedProducts) };
+}
+
+function toVersion3(old, seed) {
   const fresh = seed();
   const main = old.branches?.[0]?.id ?? "hq";
   const products = old.products.map((p) => {

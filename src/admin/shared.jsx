@@ -39,8 +39,8 @@ export const requestTone = (s) =>
         ? "pending"
         : "info";
 export const StatusBadge = ({ status, tone, className }) => (
-  <Badge tone={tone} className={cn("first-letter:uppercase", className)}>
-    {status}
+  <Badge tone={tone} className={className}>
+    {status[0].toUpperCase() + status.slice(1)}
   </Badge>
 );
 

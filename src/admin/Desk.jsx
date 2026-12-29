@@ -2,7 +2,7 @@ import { faWhatsapp } from "@fortawesome/free-brands-svg-icons";
 import { DownloadIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { DataTable, Empty, Facts, Filters, Page, Panel, Pick, RecordForm, Search, StatusBadge, act, orderTone, requestTone, useCan } from "./shared";
+import { Ask, Busy, DataTable, DeleteIcon, Empty, Facts, Filters, Page, Panel, Pick, RecordForm, Search, StatusBadge, act, orderTone, requestTone, useCan } from "./shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, SheetContent } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/form";
@@ -33,7 +33,7 @@ function useParamState() {
 }
 
 function RequestPanel({ r, onClose }) {
-  const { staff, branches, patchRequest } = useStore();
+  const { staff, branches, patchRequest, deleteRequest } = useStore();
   const own = (k) => r[k] ?? "";
   const [f, setF] = useState({
     status: r.status,
@@ -52,13 +52,17 @@ function RequestPanel({ r, onClose }) {
     setF({ ...f, [k]: v });
   };
   const bind = (k) => ({ value: f[k], onChange: (e) => set(k, e.target.value) });
-  const team = staff.filter((u) => u.active && ["super", "support"].includes(u.role));
-  const save = (e) => {
+  const team = staff.filter((u) => u.active);
+  const module = ["warranty", "claim"].includes(r.kind) ? "warranty" : "requests";
+  const allowed = useCan();
+  const [busy, setBusy] = useState(false);
+  const save = async (e) => {
     e.preventDefault();
     const patch = Object.fromEntries(Object.entries(f).filter(([k, v]) => v !== (k === "priority" ? (r.priority ?? "normal") : own(k))));
     if (!Object.keys(patch).length) return onClose();
-    if (patch.status === "resolved") patch.resolvedAt = new Date().toISOString();
-    const result = patchRequest(r.id, patch);
+    setBusy(true);
+    const result = await patchRequest(r.id, patch);
+    setBusy(false);
     if (result.error) return setError(result.error);
     act(result, `${r.id} saved`);
     onClose();
@@ -145,9 +149,18 @@ function RequestPanel({ r, onClose }) {
             {error}
           </p>
         )}
-        <Button type="submit" className="sm:col-span-2">
-          Save
-        </Button>
+        {allowed(`${module}.update`) && (
+          <Button type="submit" size="lg" className="sm:col-span-2" disabled={busy}>
+            {busy ? "Saving…" : "Save"}
+          </Button>
+        )}
+        {allowed(`${module}.delete`) && (
+          <Ask title={`Delete ${r.id}?`} onYes={async () => (await act(deleteRequest(r.id), `${r.id} deleted`)) && onClose()}>
+            <Button variant="ghost" size="sm" className="justify-self-start text-destructive">
+              Delete this request
+            </Button>
+          </Ask>
+        )}
       </div>
     </form>
   );
@@ -214,7 +227,7 @@ function Inbox({ title, intro, kinds, actions }) {
           <Filters>
             <Search value={get("q")} onChange={(v) => patch("q", v)} placeholder={tab === "warranty" || tab === "claim" ? "Serial, mobile, product or invoice" : "Name, mobile, product or text"} />
             <Pick label="Status" all="All statuses" value={get("status")} onChange={(v) => patch("status", v)} options={requestStatuses[tab].map((s) => ({ value: s, label: cap(s) }))} />
-            <Pick label="Person in charge" all="Anyone" value={get("staff")} onChange={(v) => patch("staff", v)} options={staff.filter((u) => ["super", "support"].includes(u.role)).map((u) => ({ value: u.id, label: u.name }))} />
+            <Pick label="Person in charge" all="Anyone" value={get("staff")} onChange={(v) => patch("staff", v)} options={staff.map((u) => ({ value: u.id, label: u.name }))} />
           </Filters>
           <Panel>
             <DataTable
@@ -276,6 +289,7 @@ function Inbox({ title, intro, kinds, actions }) {
 
 export function Requests() {
   const addRequest = useStore((s) => s.addRequest);
+  const allowed = useCan();
   const [adding, setAdding] = useState(false);
   return (
     <>
@@ -284,10 +298,12 @@ export function Requests() {
         intro="An EMI request is not an approval. Only the financing partner can approve it."
         kinds={["enquiry", "emi"]}
         actions={
-          <Button onClick={() => setAdding(true)}>
-            <Icon icon={PlusIcon} />
-            Add message
-          </Button>
+          allowed("requests.update") && (
+            <Button onClick={() => setAdding(true)}>
+              <Icon icon={PlusIcon} />
+              Add message
+            </Button>
+          )
         }
       />
       <Dialog open={adding} onOpenChange={setAdding}>
@@ -303,10 +319,10 @@ export function Requests() {
               { key: "message", label: "What they asked", type: "area", wide: true },
             ]}
             check={(r) => (!r.name.trim() || !r.message.trim() ? "Add a name and what they asked" : !normalizeMobile(r.mobile) ? "Enter an 11-digit mobile number" : null)}
-            onSave={(r) => {
-              act({}, `Saved as ${addRequest("enquiry", { ...r, mobile: normalizeMobile(r.mobile), source: null })}`);
-              setAdding(false);
-              return {};
+            onSave={async (r) => {
+              const saved = await addRequest("enquiry", { ...r, mobile: normalizeMobile(r.mobile), source: null });
+              if (await act(saved, `Saved as ${saved.id}`)) setAdding(false);
+              return saved;
             }}
           />
         </DialogContent>
@@ -318,7 +334,8 @@ export function Requests() {
 export const Warranty = () => <Inbox title="Warranty" intro="Check the serial number and invoice before you approve a registration or a claim." kinds={["warranty", "claim"]} />;
 
 export function Customers() {
-  const { orders, requests, profiles } = useStore();
+  const { orders, requests, customers, patchCustomer } = useStore();
+  const [password, setPassword] = useState("");
   const allowed = useCan();
   const [get, patch] = useParamState();
   const map = new Map();
@@ -329,8 +346,8 @@ export function Customers() {
     c.orders.push(o);
   }
   for (const r of requests) at(r.mobile, { name: r.name, demo: r.demo }).requests.push(r);
-  for (const [mobile, p] of Object.entries(profiles)) Object.assign(at(mobile), { account: true, consent: !!p.consent, ...(p.name ? { name: p.name } : {}), ...(p.email ? { email: p.email } : {}) });
-  const all = [...map.values()].map((c) => ({ ...c, id: c.mobile, value: c.orders.filter(counts).reduce((n, o) => n + o.totals.total, 0), last: c.orders[0]?.createdAt ?? c.requests[0]?.createdAt }));
+  for (const p of customers) Object.assign(at(p.mobile), { account: p, consent: p.consent, last: p.joined, ...(p.name ? { name: p.name } : {}), ...(p.email ? { email: p.email } : {}) });
+  const all = [...map.values()].map((c) => ({ ...c, id: c.mobile, value: c.orders.filter(counts).reduce((n, o) => n + o.totals.total, 0), last: c.orders[0]?.createdAt ?? c.requests[0]?.createdAt ?? c.last }));
   const list = all.filter((c) => [c.name, c.mobile, c.district].join(" ").toLowerCase().includes(get("q").toLowerCase())).sort((a, b) => b.value - a.value);
   const open = all.find((c) => c.mobile === get("open"));
   const csv = () => downloadCsv("mypower-customers.csv", list.map((c) => ({ name: c.name, mobile: c.mobile, email: c.email, district: c.district, orders: c.orders.length, order_value: c.value, agreed_to_offers: !!c.consent, last_activity: c.last ?? "", demo: !!c.demo })));
@@ -380,11 +397,27 @@ export function Customers() {
                   ["Mobile", <a key="m" href={`tel:${open.mobile}`} className="text-teal underline underline-offset-4">{open.mobile}</a>],
                   ["Email", open.email],
                   ["District", open.district],
-                  ["Account", open.account ? "Yes" : "No, orders as a guest"],
+                  ["Account", open.account ? (open.account.active ? "Yes" : "Blocked") : "No, orders as a guest"],
                   ["Offers by message", open.consent ? "Agreed" : "Not agreed. Do not send offers."],
                   ["Order value", taka(open.value)],
                 ]}
               />
+              {open.account && allowed("customers.update") && (
+                <section className="grid gap-3 rounded-xl border bg-muted/50 p-4">
+                  <h3 className="text-base">Help with their account</h3>
+                  <Field label="New password" hint="If they forgot it: set one here, then tell them by phone. At least 6 characters.">
+                    <Input autoComplete="off" value={password} onChange={(e) => setPassword(e.target.value)} />
+                  </Field>
+                  <div className="flex flex-wrap gap-2">
+                    <Busy size="sm" disabled={password.length < 6} onClick={async () => (await act(patchCustomer(open.account.id, { password }), "New password set")) && setPassword("")}>
+                      Set password
+                    </Busy>
+                    <Busy size="sm" variant={open.account.active ? "destructive" : "outline"} onClick={() => act(patchCustomer(open.account.id, { active: !open.account.active }), open.account.active ? "They can no longer sign in" : "They can sign in again")}>
+                      {open.account.active ? "Block sign-in" : "Allow sign-in again"}
+                    </Busy>
+                  </div>
+                </section>
+              )}
               <section className="border-t pt-5">
                 <h3 className="mb-2 text-base">Orders</h3>
                 {open.orders.length ? (
@@ -392,7 +425,7 @@ export function Customers() {
                     {open.orders.map((o) => (
                       <li key={o.no} className="flex items-center justify-between gap-3 border-b py-2.5">
                         <span>
-                          {allowed("order.view") ? (
+                          {allowed("orders.view") ? (
                             <Link to={`/admin/orders?open=${o.no}`} className="text-teal underline-offset-4 hover:underline">
                               {o.no}
                             </Link>
@@ -437,7 +470,8 @@ export function Customers() {
 }
 
 export function Reviews() {
-  const { reviews, products, setReview } = useStore();
+  const { reviews, products, setReview, deleteReview } = useStore();
+  const allowed = useCan();
   const [get, patch] = useParamState();
   const list = reviews.filter((r) => !get("status") || r.status === get("status"));
   return (
@@ -465,16 +499,17 @@ export function Reviews() {
                   </p>
                 </div>
                 <div className="flex gap-2 self-start">
-                  {r.status !== "approved" && (
-                    <Button size="sm" onClick={() => act(setReview(r.id, "approved"), "Now visible in the shop")}>
+                  {allowed("reviews.update") && r.status !== "approved" && (
+                    <Busy size="sm" onClick={() => act(setReview(r.id, "approved"), "Now visible in the shop")}>
                       Approve
-                    </Button>
+                    </Busy>
                   )}
-                  {r.status !== "rejected" && (
-                    <Button size="sm" variant="outline" onClick={() => act(setReview(r.id, "rejected"), "Not shown in the shop")}>
+                  {allowed("reviews.update") && r.status !== "rejected" && (
+                    <Busy size="sm" variant="outline" onClick={() => act(setReview(r.id, "rejected"), "Not shown in the shop")}>
                       Reject
-                    </Button>
+                    </Busy>
                   )}
+                  {allowed("reviews.delete") && <DeleteIcon label="Delete review" title="Delete this review?" onYes={() => act(deleteReview(r.id), "Review deleted")} />}
                 </div>
               </li>
             ))}

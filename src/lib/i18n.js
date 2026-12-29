@@ -1,14 +1,21 @@
 import { useCallback, useEffect } from "react";
 import { useLocation } from "react-router-dom";
+import { say } from "@/lib/texts";
 import { useStore } from "@/store";
 
-/** t("English", "বাংলা") returns the string for the active language. */
+/** t("Only {0} left", "মাত্র {0}টি আছে", 3) returns the sentence for the active language, as the team last wrote it. */
 export function useT() {
   const lang = useStore((s) => s.lang);
-  const t = useCallback((en, bn) => (lang === "bn" ? (bn ?? en) : en), [lang]);
+  const texts = useStore((s) => s.texts);
+  const t = useCallback((en, bn, ...values) => say({ lang, texts }, en, bn, ...values), [lang, texts]);
   /** Reads a value that is either a plain string or { en, bn }. */
   const pick = useCallback((v) => (v && typeof v === "object" ? (v[lang] ?? v.en) : v), [lang]);
   return { t, pick, lang };
+}
+
+export function useSiteName() {
+  const { pick } = useT();
+  return pick(useStore((s) => s.settings?.siteName)) || "MyPower Technology";
 }
 
 const SITE = import.meta.env.VITE_SITE_URL || window.location.origin;
@@ -33,7 +40,9 @@ export function useSeo(title, description, { image, data, noindex = false } = {}
   const { pathname } = useLocation();
   const { pick, lang } = useT();
   const own = useStore((s) => s.seo[pathname]);
-  const heading = pick(own?.title) || (title ? `${title} | MyPower Technology` : "MyPower Technology");
+  const share = useStore((s) => s.images.share);
+  const site = useSiteName();
+  const heading = pick(own?.title) || (title ? `${title} | ${site}` : site);
   const text = pick(own?.text) || description || about[lang];
   const json = data ? JSON.stringify(data) : "";
   useEffect(() => {
@@ -42,11 +51,11 @@ export function useSeo(title, description, { image, data, noindex = false } = {}
     tag('meta[name="description"]', ["meta", { name: "description" }], { content: text });
     tag('meta[name="robots"]', ["meta", { name: "robots" }], { content: noindex ? "noindex" : "index, follow" });
     tag('link[rel="canonical"]', ["link", { rel: "canonical" }], { href: url });
-    for (const [k, v] of Object.entries({ title: heading, description: text, url, type: "website", image: image ? new URL(image, SITE).href : `${SITE}/share.jpg` }))
+    for (const [k, v] of Object.entries({ title: heading, description: text, url, type: "website", image: image ? new URL(image, SITE).href : new URL(share || "/share.jpg", SITE).href }))
       tag(`meta[property="og:${k}"]`, ["meta", { property: `og:${k}` }], { content: v });
     if (!json) return;
     const script = Object.assign(document.createElement("script"), { type: "application/ld+json", textContent: json });
     document.head.append(script);
     return () => script.remove();
-  }, [pathname, heading, text, image, json, noindex]);
+  }, [pathname, heading, text, image, share, json, noindex]);
 }

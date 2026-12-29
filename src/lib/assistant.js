@@ -1,8 +1,9 @@
 import { searchProducts } from "@/lib/search";
+import { plain, say } from "@/lib/texts";
 import { taka } from "@/lib/utils";
 
 /**
- * The demo shop assistant. It runs in the browser, uses rules instead of an AI model, and only answers from shop data,
+ * The shop assistant. It runs in the browser, uses rules instead of an AI model, and only answers from shop data,
  * so it cannot invent a price or a promise.
  *
  * To connect a real AI model, replace the body of `askAssistant` with a request to your own server and return the same
@@ -52,10 +53,10 @@ export function reply(raw, shop, memory = {}) {
   const { brands, top: categories } = catalog;
   const s = digits(raw).trim();
   const bn = /[\u0980-\u09FF]/.test(raw) || banglish.test(s) || (lang === "bn" && !/[a-z]{3,}/i.test(s));
-  const t = (en, b) => (bn ? b : en);
+  const t = (en, b, ...values) => say({ lang: bn ? "bn" : "en", texts: shop.texts }, en, b, ...values);
   const pick = (v) => (v && typeof v === "object" ? (v[bn ? "bn" : "en"] ?? v.en) : v);
   const products = all.filter((p) => p.status === "published");
-  const batteries = products.filter((p) => p.pack).sort((a, b) => a.pack.wh - b.pack.wh);
+  const batteries = products.filter((p) => p.pack && !p.offHome).sort((a, b) => a.pack.wh - b.pack.wh);
   const last = (memory.products ?? []).map((id) => products.find((p) => p.id === id)).filter(Boolean);
 
   const chips = {
@@ -69,7 +70,7 @@ export function reply(raw, shop, memory = {}) {
     phones: t("Show me phones", "মোবাইল ফোন দেখান"),
   };
   const person = [
-    [t(`Call ${settings.phone}`, `কল করুন ${settings.phone}`), `tel:${settings.phone}`],
+    [t("Call {0}", "কল করুন {0}", settings.phone), `tel:${settings.phone}`],
     ["WhatsApp", "whatsapp"],
   ];
 
@@ -117,16 +118,13 @@ export function reply(raw, shop, memory = {}) {
     };
   if (has(s, "human|person|agent|call|contact|phone number|whatsapp|address|location|branch(es)?|office|showroom|email|kothay|thikana", "মানুষ|যোগাযোগ|কল |ঠিকানা|শাখা|অফিস|শোরুম|হোয়াটসঅ্যাপ|ফোন নম্বর|ইমেইল"))
     return {
-      text: t(
-        `Our team is on ${settings.phone}. The head office is at ${settings.address.en}.`,
-        `আমাদের টিমের নম্বর ${settings.phone}। হেড অফিস: ${settings.address.bn}।`,
-      ),
+      text: t("Our team is on {0}. The head office is at {1}.", "আমাদের টিমের নম্বর {0}। হেড অফিস: {2}।", settings.phone, settings.address.en, settings.address.bn),
       links: [...person, [t("Branches", "শাখা"), "/branches"]],
     };
 
   // Service questions -----------------------------------------------------------
   if (has(s, "emi|instal?lments?|monthly|kisti", "কিস্তি|ইএমআই|মাসিক")) {
-    const p = subject ?? (category === "lithium-batteries" ? batteries[0] : null);
+    const p = (subject?.pack ? subject : null) ?? (category === "lithium-batteries" ? batteries[0] : null);
     if (!p)
       return {
         text: t(
@@ -139,10 +137,7 @@ export function reply(raw, shop, memory = {}) {
     const down = Math.round(priceOf(p) * 0.2);
     const month = ((priceOf(p) - down) * (1 + (settings.emiCharge || 0) / 100)) / 6;
     return {
-      text: t(
-        `For the ${p.name.en}: ${taka(down)} down (20%), then about ${taka(month)} a month for 6 months. ${settings.emiCharge > 0 ? `This includes an indicative ${settings.emiCharge}% charge.` : "Bank or partner charges are not included."} The financing partner sets the final terms.`,
-        `${p.name.bn}: ডাউন পেমেন্ট ${taka(down)} (20%), তারপর ৬ মাস প্রতি মাসে আনুমানিক ${taka(month)}। ${settings.emiCharge > 0 ? `আনুমানিক ${settings.emiCharge}% চার্জসহ।` : "ব্যাংক বা পার্টনারের চার্জ যোগ করা হয়নি।"} চূড়ান্ত শর্ত ঠিক করে ফাইন্যান্সিং পার্টনার।`,
-      ),
+      text: t("For the {0}: {1} down (20%), then about {2} a month for 6 months. {3} The financing partner sets the final terms.", "{4}: ডাউন পেমেন্ট {1} (20%), তারপর ৬ মাস প্রতি মাসে আনুমানিক {2}। {5} চূড়ান্ত শর্ত ঠিক করে ফাইন্যান্সিং পার্টনার।", p.name.en, taka(down), taka(month), settings.emiCharge > 0 ? `This includes an indicative ${settings.emiCharge}% charge.` : "Bank or partner charges are not included.", p.name.bn, settings.emiCharge > 0 ? `আনুমানিক ${settings.emiCharge}% চার্জসহ।` : "ব্যাংক বা পার্টনারের চার্জ যোগ করা হয়নি।"),
       links: [[t("Change the amounts", "হিসাব বদলান"), `/emi?product=${p.id}`]],
       products: [p.id],
       quietProducts: true,
@@ -166,20 +161,17 @@ export function reply(raw, shop, memory = {}) {
     };
   if (has(s, "deliver(y|ed)?|shipping|courier|ship", "ডেলিভারি|কুরিয়ার|পাঠা"))
     return {
-      text: t(
-        `Delivery is ${taka(settings.feeDhaka)} in Dhaka and ${taka(settings.feeOutside)} elsewhere. ${settings.feeBattery === "" ? "For batteries, our team confirms the delivery and its charge by phone." : `Battery delivery is ${taka(settings.feeBattery)}.`}`,
-        `ডেলিভারি চার্জ ঢাকায় ${taka(settings.feeDhaka)}, ঢাকার বাইরে ${taka(settings.feeOutside)}। ${settings.feeBattery === "" ? "ব্যাটারির ডেলিভারি ও চার্জ আমাদের টিম ফোনে নিশ্চিত করে।" : `ব্যাটারি ডেলিভারি ${taka(settings.feeBattery)}।`}`,
-      ),
+      text: t("Delivery is {0} in Dhaka and {1} elsewhere. {2}", "ডেলিভারি চার্জ ঢাকায় {0}, ঢাকার বাইরে {1}। {3}", taka(settings.feeDhaka), taka(settings.feeOutside), settings.feeBattery === "" ? "For batteries, our team confirms the delivery and its charge by phone." : `Battery delivery is ${taka(settings.feeBattery)}.`, settings.feeBattery === "" ? "ব্যাটারির ডেলিভারি ও চার্জ আমাদের টিম ফোনে নিশ্চিত করে।" : `ব্যাটারি ডেলিভারি ${taka(settings.feeBattery)}।`),
       links: [[t("Delivery policy", "ডেলিভারি নীতি"), "/policy/delivery"]],
       chips: [chips.warranty, chips.emi],
     };
   if (has(s, "pay|payment|cash|cod|bkash|nagad|card", "পেমেন্ট|ক্যাশ|বিকাশ|নগদ|কার্ড")) {
     const ways = [
-      settings.payCod && t("cash on delivery", "ক্যাশ অন ডেলিভারি"),
-      settings.payOnline && t("online payment", "অনলাইন পেমেন্ট"),
-      settings.payEmi && t("an EMI request", "EMI অনুরোধ"),
+      settings.payCod && t("cash on delivery (not for batteries)", "ক্যাশ অন ডেলিভারি (ব্যাটারি ছাড়া)"),
+      settings.payOnline && t("SSLCommerz", "SSLCommerz"),
+      settings.payEmi && t("EMI for batteries", "ব্যাটারির জন্য কিস্তি"),
     ].filter(Boolean);
-    return { text: t(`At checkout you can choose: ${ways.join(", ")}.`, `চেকআউটে বেছে নিতে পারেন: ${ways.join(", ")}।`), chips: [chips.emi, chips.delivery] };
+    return { text: t("At checkout you can choose: {0}.", "চেকআউটে বেছে নিতে পারেন: {0}।", ways.join(", ")), chips: [chips.emi, chips.delivery] };
   }
   if (has(s, "range|mileage|how far|km|kilomet(er|re)s?|cycles?|water ?proof|life ?(span|time)", "কত কিলো|কিলোমিটার|মাইলেজ|সাইকেল|ওয়াটারপ্রুফ|কত দূর"))
     return {
@@ -194,7 +186,7 @@ export function reply(raw, shop, memory = {}) {
     return {
       text:
         t("On a 30A charger:", "30A চার্জারে:") +
-        list.map((p) => `\n${p.pack.volts}V ${p.pack.ah}Ah: ${t(`about ${p.pack.hours.join("–")} hours`, `প্রায় ${p.pack.hours.join("–")} ঘণ্টা`)}`).join(""),
+        list.map((p) => `\n${p.pack.volts}V ${p.pack.ah}Ah: ${t("about {0} hours", "প্রায় {0} ঘণ্টা", p.pack.hours.join("–"))}`).join(""),
       chips: [chips.battery, chips.warranty],
     };
   }
@@ -211,10 +203,7 @@ export function reply(raw, shop, memory = {}) {
     };
   if (volts && !matchVolts.length)
     return {
-      text: t(
-        `We do not list a ${volts}V battery. Ours are ${[...new Set(batteries.map((p) => `${p.pack.volts}V`))].join(" and ")}, and voltages are not interchangeable. Please check with our team before you buy.`,
-        `${volts}V ব্যাটারি আমাদের তালিকায় নেই। আমাদের আছে ${[...new Set(batteries.map((p) => `${p.pack.volts}V`))].join(" ও ")}, এবং এক ভোল্টেজের বদলে অন্যটি ব্যবহার করা যায় না। কেনার আগে আমাদের টিমের সাথে কথা বলুন।`,
-      ),
+      text: t("We do not list a {0}V battery. Ours are {1}, and voltages are not interchangeable. Please check with our team before you buy.", "{0}V ব্যাটারি আমাদের তালিকায় নেই। আমাদের আছে {2}, এবং এক ভোল্টেজের বদলে অন্যটি ব্যবহার করা যায় না। কেনার আগে আমাদের টিমের সাথে কথা বলুন।", volts, [...new Set(batteries.map((p) => `${p.pack.volts}V`))].join(" and "), [...new Set(batteries.map((p) => `${p.pack.volts}V`))].join(" ও ")),
       links: person,
     };
   if ((volts || amps) && exact.length) {
@@ -222,14 +211,8 @@ export function reply(raw, shop, memory = {}) {
     return {
       text:
         exact.length === 1
-          ? t(
-              `The ${top.name.en} stores ${(top.pack.wh / 1000).toFixed(1)} kWh, weighs ${top.pack.kg} kg and is ${top.pack.len} mm long. It costs ${taka(priceOf(top))}. Check that your controller is rated ${top.pack.volts}V and the battery bay is long enough.`,
-              `${top.name.bn}: শক্তি ${(top.pack.wh / 1000).toFixed(1)} kWh, ওজন ${top.pack.kg} kg, দৈর্ঘ্য ${top.pack.len} মিমি, দাম ${taka(priceOf(top))}। কন্ট্রোলার ${top.pack.volts}V কি না এবং ব্যাটারি রাখার জায়গা যথেষ্ট কি না দেখে নিন।`,
-            )
-          : t(
-              `For a ${top.pack.volts}V controller there are ${exact.length} choices. ${exact[0].pack.ah}Ah costs less and is lighter. ${top.pack.ah}Ah stores more energy but is ${top.pack.len} mm long, so measure the battery bay.`,
-              `${top.pack.volts}V কন্ট্রোলারের জন্য ${exact.length}টি ব্যাটারি আছে। ${exact[0].pack.ah}Ah দামে কম ও হালকা। ${top.pack.ah}Ah বেশি শক্তি জমা রাখে, তবে দৈর্ঘ্য ${top.pack.len} মিমি, তাই জায়গা মেপে নিন।`,
-            ),
+          ? t("The {0} stores {1} kWh, weighs {2} kg and is {3} mm long. It costs {4}. Check that your controller is rated {5}V and the battery bay is long enough.", "{6}: শক্তি {1} kWh, ওজন {2} kg, দৈর্ঘ্য {3} মিমি, দাম {4}। কন্ট্রোলার {5}V কি না এবং ব্যাটারি রাখার জায়গা যথেষ্ট কি না দেখে নিন।", top.name.en, (top.pack.wh / 1000).toFixed(1), top.pack.kg, top.pack.len, taka(priceOf(top)), top.pack.volts, top.name.bn)
+          : t("For a {0}V controller there are {1} choices. {2}Ah costs less and is lighter. {3}Ah stores more energy but is {4} mm long, so measure the battery bay.", "{0}V কন্ট্রোলারের জন্য {1}টি ব্যাটারি আছে। {2}Ah দামে কম ও হালকা। {3}Ah বেশি শক্তি জমা রাখে, তবে দৈর্ঘ্য {4} মিমি, তাই জায়গা মেপে নিন।", top.pack.volts, exact.length, exact[0].pack.ah, top.pack.ah, top.pack.len),
       products: exact.map((p) => p.id),
       chips: [chips.charge, chips.warranty, chips.emi],
     };
@@ -254,10 +237,7 @@ export function reply(raw, shop, memory = {}) {
   // Price of what we were just talking about
   if (!category && !brand && !budget && subject && has(s, "price|cost|how much|stock|available|dam|daam|koto", "দাম|কত|স্টক|আছে"))
     return {
-      text: t(
-        `${subject.name.en}: ${taka(priceOf(subject))}, ${variantOf(subject).stock ? "in stock" : "out of stock"}.`,
-        `${subject.name.bn}: ${taka(priceOf(subject))}, ${variantOf(subject).stock ? "স্টকে আছে" : "স্টক শেষ"}।`,
-      ),
+      text: t("{0}: {1}, {2}.", "{3}: {1}, {4}।", subject.name.en, taka(priceOf(subject)), variantOf(subject).stock ? "in stock" : "out of stock", subject.name.bn, variantOf(subject).stock ? "স্টকে আছে" : "স্টক শেষ"),
       products: [subject.id],
     };
 
@@ -266,10 +246,7 @@ export function reply(raw, shop, memory = {}) {
     const names = brands.filter((b) => products.some((p) => p.brand === b.slug && (!category || p.category === category))).map((b) => b.name);
     const list = products.filter((p) => (category ? p.category === category : !p.pack)).slice(0, 3);
     return {
-      text: t(
-        `We do not list ${missing} right now.${names.length ? ` The brands we have here: ${names.join(", ")}.` : ""}`,
-        `${missing} এখন আমাদের শপে নেই।${names.length ? ` এখানে আছে: ${names.join(", ")}।` : ""}`,
-      ),
+      text: t("We do not list {0} right now.{1}", "{0} এখন আমাদের শপে নেই।{2}", missing, names.length ? ` The brands we have here: ${names.join(", ")}.` : "", names.length ? ` এখানে আছে: ${names.join(", ")}।` : ""),
       products: list.map((p) => p.id),
       sampleNote: list.some((p) => p.sample),
       links: [person[1]],
@@ -287,10 +264,10 @@ export function reply(raw, shop, memory = {}) {
     if (list.length)
       return {
         text: budget
-          ? t(`Here is what fits within ${taka(budget)}:`, `${taka(budget)} এর মধ্যে যা আছে:`)
+          ? t("Here is what fits within {0}:", "{0} এর মধ্যে যা আছে:", taka(budget))
           : list.length === 1
-            ? t(`I found one, at ${taka(priceOf(list[0]))}:`, `একটি পণ্য পেয়েছি, দাম ${taka(priceOf(list[0]))}:`)
-            : t(`I found ${list.length} for you, from ${taka(Math.min(...list.map(priceOf)))}:`, `${list.length}টি পণ্য পেয়েছি, দাম শুরু ${taka(Math.min(...list.map(priceOf)))} থেকে:`),
+            ? t("I found one, at {0}:", "একটি পণ্য পেয়েছি, দাম {0}:", taka(priceOf(list[0])))
+            : t("I found {0} for you, from {1}:", "{0}টি পণ্য পেয়েছি, দাম শুরু {1} থেকে:", list.length, taka(Math.min(...list.map(priceOf)))),
         products: list.slice(0, 3).map((p) => p.id),
         sampleNote: list.slice(0, 3).some((p) => p.sample),
         links: [[t("See all", "সব দেখুন"), all]],
@@ -298,10 +275,7 @@ export function reply(raw, shop, memory = {}) {
     if (pool.length) {
       const cheapest = pool.sort((a, b) => priceOf(a) - priceOf(b))[0];
       return {
-        text: t(
-          `Nothing is under ${taka(budget)}. The lowest price is ${taka(priceOf(cheapest))}:`,
-          `${taka(budget)} এর মধ্যে কিছু নেই। সবচেয়ে কম দাম ${taka(priceOf(cheapest))}:`,
-        ),
+        text: t("Nothing is under {0}. The lowest price is {1}:", "{0} এর মধ্যে কিছু নেই। সবচেয়ে কম দাম {1}:", taka(budget), taka(priceOf(cheapest))),
         products: [cheapest.id],
       };
     }
@@ -317,7 +291,7 @@ export function reply(raw, shop, memory = {}) {
   const best = faqs
     .map((f) => ({ f, n: words.filter((w) => `${f.q.en} ${f.q.bn}`.toLowerCase().includes(w)).length }))
     .sort((a, b) => b.n - a.n)[0];
-  if (best?.n >= 2) return { text: pick(best.f.a), links: [[t("More questions", "আরও প্রশ্ন"), "/faq"]] };
+  if (best?.n >= 2) return { text: plain(pick(best.f.a)), links: [[t("More questions", "আরও প্রশ্ন"), "/faq"]] };
   const found = searchProducts(products, s, catalog).slice(0, 3);
   if (found.length)
     return {
@@ -327,8 +301,8 @@ export function reply(raw, shop, memory = {}) {
     };
   return {
     text: t(
-      "I am a demo assistant and I do not know that one. I can help with products, prices, warranty, delivery and instalments, or you can ask our team.",
-      "আমি একটি ডেমো অ্যাসিস্ট্যান্ট, এটির উত্তর আমার জানা নেই। পণ্য, দাম, ওয়ারেন্টি, ডেলিভারি ও কিস্তি নিয়ে সাহায্য করতে পারি, অথবা আমাদের টিমকে জিজ্ঞেস করুন।",
+      "I do not know that one. I can help with products, prices, warranty, delivery and instalments, or you can ask our team.",
+      "এটির উত্তর আমার জানা নেই। পণ্য, দাম, ওয়ারেন্টি, ডেলিভারি ও কিস্তি নিয়ে সাহায্য করতে পারি, অথবা আমাদের টিমকে জিজ্ঞেস করুন।",
     ),
     links: person,
     chips: [chips.battery, chips.delivery],

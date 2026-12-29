@@ -27,13 +27,15 @@ function StockForm({ row, onClose }) {
   const qty = Math.trunc(+f.qty) || 0;
   const after = mode === "receive" ? have + qty : mode === "transfer" ? have - qty : have + qty;
   const names = (list) => list.map((b) => ({ value: b.id, label: b.name.en }));
-  const submit = (e) => {
+  const [busy, setBusy] = useState(false);
+  const submit = async (e) => {
     e.preventDefault();
     if (mode === "receive" && !(qty > 0)) return setError("Enter how many units arrived");
-    const result =
-      mode === "transfer"
+    setBusy(true);
+    const result = await (mode === "transfer"
         ? transferStock(row.v.id, f.branch, f.to, qty)
-        : adjustStock(row.v.id, f.branch, qty, mode === "receive" ? "Stock received" : f.reason, f.note.trim());
+        : adjustStock(row.v.id, f.branch, qty, mode === "receive" ? "Stock received" : f.reason, f.note.trim()));
+    setBusy(false);
     if (result.error) return setError(result.error);
     act(result, "Stock updated");
     onClose();
@@ -74,7 +76,7 @@ function StockForm({ row, onClose }) {
           <Input placeholder="Supplier invoice number" {...bind("note")} />
         </Field>
       )}
-      <Button type="submit">Update stock</Button>
+      <Button type="submit" size="lg" disabled={busy}>{busy ? "Saving…" : "Update stock"}</Button>
     </form>
   );
 }
@@ -172,7 +174,7 @@ export default function Inventory() {
                       </Td>
                       <Td className="text-right tabular-nums text-muted-foreground">{r.held}</Td>
                       <Td className="text-right">
-                        {allowed("inventory.adjust") && (
+                        {allowed("inventory.update") && (
                           <Button size="sm" variant="outline" onClick={() => setEdit(r)}>
                             Update
                           </Button>

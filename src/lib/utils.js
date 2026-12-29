@@ -65,7 +65,7 @@ export function downloadCsv(filename, rows) {
   URL.revokeObjectURL(url);
 }
 
-/** Reads a picked photo, makes it at most `max` pixels wide or high, and returns it as a WebP data URL. */
+/** Reads a picked photo, makes it at most `max` pixels wide or high, and returns it as a WebP file. */
 export const readPhoto = (file, max = 1200) =>
   new Promise((resolve, reject) => {
     const img = new Image();
@@ -76,7 +76,7 @@ export const readPhoto = (file, max = 1200) =>
       ctx.imageSmoothingQuality = "high";
       ctx.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(img.src);
-      resolve(c.toDataURL("image/webp", 0.85));
+      c.toBlob((blob) => (blob ? resolve(blob) : reject()), "image/webp", 0.86);
     };
     img.onerror = reject;
     img.src = URL.createObjectURL(file);

@@ -5,7 +5,6 @@ import { Link } from "react-router-dom";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { swatches } from "@/data/catalogue";
 import { useT } from "@/lib/i18n";
 import { cn, taka, track } from "@/lib/utils";
 import { useStore } from "@/store";
@@ -22,14 +21,14 @@ export function useShopActions() {
   return {
     addToCart: (product, variant, qty = 1, { quiet } = {}) => {
       const ok = add(product, variant, qty);
-      if (!ok) toast.error(t(`Only ${variant.stock} in stock`, `স্টকে আছে মাত্র ${variant.stock}টি`));
+      if (!ok) toast.error(t("Only {0} in stock", "স্টকে আছে মাত্র {0}টি", variant.stock));
       else if (!quiet) openCart();
       return ok;
     },
     toggleCompare: (product) => {
       const r = compare(product.id);
       if (r === "category") toast.error(t("Compare products from one category at a time", "একবারে একই ক্যাটাগরির পণ্য তুলনা করুন"));
-      if (r === "full") toast.error(t(`You can compare up to ${max} products`, `সর্বোচ্চ ${max}টি পণ্য তুলনা করা যায়`));
+      if (r === "full") toast.error(t("You can compare up to {0} products", "সর্বোচ্চ {0}টি পণ্য তুলনা করা যায়", max));
       if (r === "added") toast.success(t("Added to compare", "তুলনায় যোগ হয়েছে"));
     },
   };
@@ -62,12 +61,14 @@ export function ProductCard({ product }) {
   const wished = useStore((s) => s.wishlist.includes(product.id));
   const compared = useStore((s) => s.compare.includes(product.id));
   const toggleWish = useStore((s) => s.toggleWish);
+  const swatches = useStore((s) => s.swatches);
   const [color, setColor] = useState(product.variants[0].options.color);
   const colors = [...new Set(product.variants.map((v) => v.options.color).filter(Boolean))];
   const inColor = product.variants.filter((v) => v.options.color === color);
   const variant = inColor.find((v) => v.stock > 0) ?? inColor[0] ?? product.variants[0];
   const url = `/product/${product.slug}`;
-  // The second picture fades in on hover: the admin's second photo, or the product in its own setting.
+  const [ready, setReady] = useState(false);
+  // The second picture fades in over the first, which stays solid so the card never looks washed out. Both zoom together: the admin's second photo, or the product in its own setting.
   const second = product.gallery?.[0] ? { src: product.gallery[0].src } : scenePhoto(product.art);
   const keys = facts[product.category] ?? catalog.specs(product.category).map((d) => d.key);
   const line = product.pack
@@ -76,7 +77,7 @@ export function ProductCard({ product }) {
         .map((k) => pick(product.specs[k]))
         .filter(Boolean)
         .slice(0, 2);
-  const action = "grid size-10 place-items-center text-[#0a1b2e] transition-[opacity,color] duration-300 hover:text-[#0e8c9c]";
+  const action = "grid size-10 place-items-center text-[#0a1b2e] transition-[opacity,color,background-color] duration-500 hover:text-[#0e8c9c]";
   const onHover = "[@media(hover:hover)]:opacity-0 [@media(hover:hover)]:focus-visible:opacity-100 [@media(hover:hover)]:group-hover:opacity-100";
 
   return (
@@ -91,7 +92,7 @@ export function ProductCard({ product }) {
         >
           <ProductArt
             art={product.art}
-            className={cn("transition-[transform,opacity] duration-700 ease-out group-hover:scale-[1.06]", second && "[@media(hover:hover)]:group-hover:opacity-0", !variant.stock && "opacity-55")}
+            className={cn("transition-transform duration-700 ease-in-out group-hover:scale-[1.05] motion-reduce:transition-none", !variant.stock && "opacity-55")}
           />
           {second && (
             <img
@@ -101,7 +102,11 @@ export function ProductCard({ product }) {
               alt=""
               loading="lazy"
               decoding="async"
-              className="absolute inset-0 hidden size-full scale-[1.04] object-cover opacity-0 transition-[transform,opacity] duration-700 ease-out group-hover:scale-100 group-hover:opacity-100 [@media(hover:hover)]:block"
+              onLoad={() => setReady(true)}
+              className={cn(
+                "absolute inset-0 hidden size-full bg-[#f1f4f6] object-cover opacity-0 transition-[transform,opacity] duration-700 ease-in-out will-change-[transform,opacity] group-hover:scale-[1.05] motion-reduce:transition-none [@media(hover:hover)]:block",
+                ready && "group-hover:opacity-100",
+              )}
             />
           )}
         </Link>
@@ -130,10 +135,10 @@ export function ProductCard({ product }) {
           {colors.length > 1 && (
             <span className="-mr-1 flex">
               {colors.map((c) => (
-                <button key={c} type="button" aria-label={t(c, swatches[c].bn)} aria-pressed={c === color} onClick={() => setColor(c)} className="grid size-6 place-items-center">
+                <button key={c} type="button" aria-label={t(c, swatches[c]?.bn)} aria-pressed={c === color} onClick={() => setColor(c)} className="grid size-6 place-items-center">
                   <span
                     className={cn("size-3 rounded-full border border-black/15 dark:border-white/30", c === color && "ring-1 ring-foreground ring-offset-2 ring-offset-card")}
-                    style={{ background: swatches[c].hex }}
+                    style={{ background: swatches[c]?.hex }}
                   />
                 </button>
               ))}

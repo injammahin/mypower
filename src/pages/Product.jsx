@@ -1,11 +1,12 @@
 import { Icon } from "@/components/ui/icon";
 import { faWhatsapp } from "@fortawesome/free-brands-svg-icons";
-import { ArrowLeftRightIcon, HandCoinsIcon, HeartIcon, MapPinIcon, PhoneIcon, ShieldCheckIcon, StarIcon, TruckIcon } from "lucide-react";
+import { ArrowLeftRightIcon, ChevronLeftIcon, ChevronRightIcon, ClipboardListIcon, HandCoinsIcon, HeartIcon, MapPinIcon, PhoneIcon, ShieldCheckIcon, StarIcon, TruckIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import NotFound from "./NotFound";
 import { QtyStepper } from "@/components/site/CartSheet";
-import { EnquiryForm, useForm, useRules } from "@/components/site/EnquiryForm";
+import { BatteryRequestForm, EnquiryForm, useForm, useRules, useServerError } from "@/components/site/EnquiryForm";
+import { Rich } from "@/components/site/Rich";
 import { waLink } from "@/components/site/Layout";
 import { Crumbs } from "@/components/site/PageHead";
 import { ProductArt, scenePhoto } from "@/components/site/ProductArt";
@@ -14,7 +15,6 @@ import { Accordion, AccordionItem } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/form";
-import { swatches } from "@/data/catalogue";
 import { cutouts } from "@/data/photos";
 import { useSeo, useT } from "@/lib/i18n";
 import { cn, formatDate, taka, track } from "@/lib/utils";
@@ -71,7 +71,11 @@ function SizeView({ pack }) {
 /** Turns a YouTube link into its player address. Other links open as a normal video file. */
 const youtube = (url) => url.match(/(?:youtu\.be\/|youtube\.com\/(?:watch\?v=|embed\/|shorts\/))([\w-]{11})/)?.[1];
 
-/** Every view is on the page at once: one large picture, two below it. On phones they swipe. */
+/** How much the magnifying glass enlarges, and how wide it is in pixels. */
+const ZOOM = 2.4;
+const GLASS = 210;
+
+/** One large picture that slides, with every view as a small picture below it. A mouse over the large one shows a magnifying glass. */
 function Gallery({ product }) {
   const { t, pick } = useT();
   const { art, pack } = product;
@@ -80,7 +84,7 @@ function Gallery({ product }) {
     { key: "main", label: pick(product.name), node: <ProductArt art={art} alt={art.alt || pick(product.name)} loading="eager" fetchPriority="high" sizes="(min-width: 1024px) 48rem, 92vw" /> },
     ...(product.gallery ?? []).map((g, i) => ({
       key: `photo-${i}`,
-      label: g.alt || t(`Photo ${i + 2}`, `ছবি ${i + 2}`),
+      label: g.alt || t("Photo {0}", "ছবি {0}", i + 2),
       node: <img src={g.src} alt={g.alt || pick(product.name)} loading="lazy" className="size-full object-cover" />,
     })),
     pack && {
@@ -96,7 +100,7 @@ function Gallery({ product }) {
     scene && {
       key: "scene",
       label: t("In use", "ব্যবহারে"),
-      node: <img src={scene.src} srcSet={scene.srcSet} sizes="(min-width: 1024px) 24rem, 88vw" alt="" loading="lazy" className="size-full object-cover" />,
+      node: <img src={scene.src} srcSet={scene.srcSet} sizes="(min-width: 1024px) 48rem, 92vw" alt="" loading="lazy" className="size-full object-cover" />,
     },
     scene && {
       key: "close",
@@ -104,32 +108,111 @@ function Gallery({ product }) {
       node: <ProductArt art={art} sizes="(min-width: 1024px) 50rem, 180vw" className="scale-[2.1] p-[11%] [transform-origin:50%_30%]" />,
     },
   ].filter(Boolean);
+  const rail = useRef(null);
+  const glass = useRef(null);
+  const goal = useRef(0);
+  const [active, setActive] = useState(0);
+  const [frame, setFrame] = useState(null); // the size of the large picture while the glass is over it
+  const go = (i) => {
+    goal.current = (i + views.length) % views.length;
+    setFrame(null);
+    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    rail.current.scrollTo({ left: goal.current * rail.current.clientWidth, behavior: still ? "instant" : "smooth" });
+  };
+  const look = (e) => {
+    if (e.pointerType !== "mouse") return;
+    const box = rail.current.getBoundingClientRect();
+    const x = e.clientX - box.left;
+    const y = e.clientY - box.top;
+    if (frame?.w !== box.width) setFrame({ w: box.width, h: box.height });
+    glass.current.style.transform = `translate(${x - GLASS / 2}px, ${y - GLASS / 2}px)`;
+    glass.current.firstChild.style.transform = `translate(${GLASS / 2 - x * ZOOM}px, ${GLASS / 2 - y * ZOOM}px) scale(${ZOOM})`;
+  };
+  const arrow = "absolute top-1/2 z-20 grid size-11 -translate-y-1/2 place-items-center rounded-full bg-white/90 text-[#0a1b2e] shadow-md transition-colors duration-300 hover:bg-[#0a1b2e] hover:text-white";
+  const seen = views[active] ?? views[0];
   return (
     <div className="min-w-0">
-      <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:grid sm:grid-cols-2 sm:gap-5 sm:overflow-visible sm:px-0">
-        {views.map((v, i) => (
-          <Dialog key={v.key}>
-            <DialogTrigger asChild>
-              <button
-                type="button"
-                aria-label={t(`Enlarge: ${v.label}`, `বড় করে দেখুন: ${v.label}`)}
-                className={cn(
-                  "tile group/view relative w-[88%] shrink-0 cursor-zoom-in snap-center rounded-xl sm:w-auto",
-                  views.length === 1 && "w-full",
-                  i === 0 ? "aspect-square sm:col-span-2 sm:aspect-[5/4]" : "aspect-square",
-                  v.pad && "p-[8%]",
-                )}
-              >
-                {v.node}
-                {i > 0 && <span className="absolute bottom-3 left-4 text-sm text-[#5b6876] mix-blend-multiply">{["label", "size"].includes(v.key) && v.label}</span>}
-              </button>
-            </DialogTrigger>
-            <DialogContent title={v.label} className="max-w-[min(92vw,60rem)]">
-              <div className={cn("tile relative aspect-square max-h-[74dvh] w-full rounded-xl sm:aspect-[4/3]", v.pad && "p-[8%]")}>{v.node}</div>
-            </DialogContent>
-          </Dialog>
-        ))}
+      <div
+        role="group"
+        aria-label={t("Product photos", "পণ্যের ছবি")}
+        className="relative overflow-hidden rounded-xl"
+        onKeyDown={(e) => {
+          if (!["ArrowLeft", "ArrowRight"].includes(e.key) || !e.currentTarget.contains(e.target)) return;
+          e.preventDefault();
+          go(goal.current + (e.key === "ArrowRight" ? 1 : -1));
+        }}
+      >
+        <div
+          ref={rail}
+          className="flex snap-x snap-mandatory overflow-x-auto [scrollbar-width:none]"
+          onScroll={(e) => setActive(Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
+          onScrollEnd={(e) => (goal.current = Math.round(e.currentTarget.scrollLeft / e.currentTarget.clientWidth))}
+        >
+          {views.map((v, i) => (
+            <Dialog key={v.key}>
+              <DialogTrigger asChild>
+                <button
+                  type="button"
+                  tabIndex={i === active ? 0 : -1}
+                  aria-label={t("Enlarge: {0}", "বড় করে দেখুন: {0}", v.label)}
+                  onPointerMove={look}
+                  onPointerLeave={() => setFrame(null)}
+                  className={cn("tile relative aspect-square w-full shrink-0 cursor-zoom-in snap-center sm:aspect-[5/4]", v.pad && "p-[8%]")}
+                >
+                  {v.node}
+                  {["label", "size"].includes(v.key) && <span className="absolute bottom-3 left-4 text-sm text-[#5b6876] mix-blend-multiply">{v.label}</span>}
+                </button>
+              </DialogTrigger>
+              <DialogContent title={v.label} className="max-w-[min(92vw,60rem)]">
+                <div className={cn("tile relative aspect-square max-h-[74dvh] w-full rounded-xl sm:aspect-[4/3]", v.pad && "p-[8%]")}>{v.node}</div>
+              </DialogContent>
+            </Dialog>
+          ))}
+        </div>
+        <div
+          ref={glass}
+          aria-hidden="true"
+          style={{ width: GLASS, height: GLASS }}
+          className={cn(
+            "pointer-events-none absolute left-0 top-0 z-10 overflow-hidden rounded-full bg-white shadow-[0_0_0_3px_#fff,0_14px_40px_rgb(10_27_46/0.4)] transition-opacity duration-200",
+            !frame && "opacity-0",
+          )}
+        >
+          <div className={cn("tile absolute left-0 top-0 origin-top-left", seen.pad && "p-[8%]")} style={{ width: frame?.w, height: frame?.h }}>
+            {frame && seen.node}
+          </div>
+        </div>
+        {views.length > 1 && (
+          <>
+            <button type="button" aria-label={t("Previous photo", "আগের ছবি")} onClick={() => go(goal.current - 1)} className={cn(arrow, "left-3 sm:left-4")}>
+              <Icon icon={ChevronLeftIcon} className="text-xl" />
+            </button>
+            <button type="button" aria-label={t("Next photo", "পরের ছবি")} onClick={() => go(goal.current + 1)} className={cn(arrow, "right-3 sm:right-4")}>
+              <Icon icon={ChevronRightIcon} className="text-xl" />
+            </button>
+          </>
+        )}
       </div>
+      {views.length > 1 && (
+        <div className="mt-3 flex gap-3 overflow-x-auto p-0.5 [scrollbar-width:none]">
+          {views.map((v, i) => (
+            <button
+              key={v.key}
+              type="button"
+              aria-label={t("Show: {0}", "দেখুন: {0}", v.label)}
+              aria-current={i === active || undefined}
+              onClick={() => go(i)}
+              className={cn(
+                "tile relative aspect-square w-[calc((100%-3rem)/5)] min-w-16 shrink-0 rounded-lg transition-[opacity,box-shadow] duration-300",
+                v.pad && "p-[2%]",
+                i === active ? "ring-2 ring-foreground" : "opacity-65 hover:opacity-100",
+              )}
+            >
+              {v.node}
+            </button>
+          ))}
+        </div>
+      )}
       {product.video && (
         <div className="mt-3 aspect-video overflow-hidden rounded-xl bg-[#0a1621] sm:mt-5">
           {youtube(product.video) ? (
@@ -186,15 +269,17 @@ function Highlights({ pack }) {
 function Reviews({ product }) {
   const { t, lang } = useT();
   const r = useRules();
-  const { reviews, addReview, user, profiles } = useStore();
+  const { reviews, addReview, me } = useStore();
+  const tell = useServerError();
   const mine = reviews.filter((x) => x.pid === product.id && x.status === "approved");
   const [sent, setSent] = useState(false);
   const [stars, setStars] = useState(5);
   const f = useForm(
-    { name: profiles[user]?.name ?? "", text: "" },
+    { name: me?.name ?? "", text: "" },
     (v) => ({ name: r.required(v.name), text: r.required(v.text) }),
-    (v) => {
-      addReview({ pid: product.id, stars, ...v });
+    async (v) => {
+      const res = await addReview({ pid: product.id, stars, ...v });
+      if (res.error) return f.setErrors({ text: tell(res) });
       f.setValues((s) => ({ ...s, text: "" }));
       setSent(true);
     },
@@ -246,7 +331,7 @@ function Reviews({ product }) {
         <Field label={t("Your review", "আপনার রিভিউ")} error={f.errors.text}>
           <Textarea {...f.bind("text")} />
         </Field>
-        <Button type="submit" className="justify-self-start">
+        <Button type="submit" className="justify-self-start" disabled={f.busy}>
           {t("Send review", "রিভিউ পাঠান")}
         </Button>
         {sent && (
@@ -263,7 +348,7 @@ function Detail({ product }) {
   const { t, pick } = useT();
   const navigate = useNavigate();
   const { addToCart, toggleCompare } = useShopActions();
-  const { products, wishlist, compare, recent, settings, branches, toggleWish, viewed } = useStore();
+  const { products, wishlist, compare, recent, settings, branches, swatches, toggleWish, viewed } = useStore();
   const catalog = useCatalog();
   const first = product.variants.find((v) => v.stock > 0) ?? product.variants[0];
   const [vid, setVid] = useState(first.id);
@@ -337,11 +422,23 @@ function Detail({ product }) {
     .filter(Boolean)
     .slice(0, 4);
 
+  // The same pack from each battery company, in the order of the categories.
+  const companyOf = (p) => catalog.children("lithium-batteries").find((c) => p.extra?.includes(c.slug));
+  const companies = !product.pack
+    ? []
+    : catalog.children("lithium-batteries").flatMap((c) => {
+        const p =
+          companyOf(product)?.slug === c.slug
+            ? product
+            : products.find((x) => x.status === "published" && x.pack?.volts === product.pack.volts && x.pack.ah === product.pack.ah && companyOf(x)?.slug === c.slug);
+        return p ? [{ c, p, v: p.variants[0] }] : [];
+      });
+
   const stock =
     variant.stock === 0
       ? t("Out of stock", "স্টক শেষ")
       : variant.stock <= settings.lowStock
-        ? t(`Only ${variant.stock} left`, `মাত্র ${variant.stock}টি আছে`)
+        ? t("Only {0} left", "মাত্র {0}টি আছে", variant.stock)
         : t("In stock", "স্টকে আছে");
   // Named branches help only when there is a choice of them.
   const here = branches.filter((b) => b.active && variant.at[b.id] > 0 && branches.filter((x) => x.active).length > 1).map((b) => pick(b.name));
@@ -408,7 +505,7 @@ function Detail({ product }) {
               <div className="mt-8">
                 <p className="mb-2 text-sm">
                   {t("Colour", "রঙ")}:{" "}
-                  <span className="text-muted-foreground">{t(variant.options.color, swatches[variant.options.color].bn)}</span>
+                  <span className="text-muted-foreground">{t(variant.options.color, swatches[variant.options.color]?.bn)}</span>
                 </p>
                 <div className="flex gap-3">
                   {colors.map((c) => (
@@ -416,13 +513,13 @@ function Detail({ product }) {
                       key={c}
                       type="button"
                       aria-pressed={c === variant.options.color}
-                      aria-label={t(c, swatches[c].bn)}
+                      aria-label={t(c, swatches[c]?.bn)}
                       onClick={() => pickColor(c)}
                       className={cn(
                         "size-9 rounded-full border-3 border-background ring-1 ring-input",
                         c === variant.options.color && "ring-primary",
                       )}
-                      style={{ background: swatches[c].hex }}
+                      style={{ background: swatches[c]?.hex }}
                     />
                   ))}
                 </div>
@@ -449,6 +546,31 @@ function Detail({ product }) {
                         {v.stock ? taka(v.sale ?? v.price) : t("Out of stock", "স্টক শেষ")}
                       </span>
                     </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {companies.length > 1 && (
+              <div className="mt-6">
+                <p className="mb-2 text-sm">{t("Company", "কোম্পানি")}</p>
+                <div className="grid grid-cols-3 gap-3">
+                  {companies.map(({ c, p, v }) => (
+                    <Link
+                      key={c.slug}
+                      to={`/product/${p.slug}`}
+                      replace
+                      preventScrollReset
+                      aria-current={p.id === product.id ? "true" : undefined}
+                      className={cn(
+                        "rounded-lg border border-input px-3 py-3 text-left text-sm transition-colors hover:border-foreground/40 sm:px-4",
+                        p.id === product.id && "border-primary ring-1 ring-primary",
+                        !v.stock && "opacity-55",
+                      )}
+                    >
+                      <span className="block font-medium">{pick(c.name)}</span>
+                      <span className="text-sm tabular-nums">{v.stock ? taka(v.sale ?? v.price) : t("Out of stock", "স্টক শেষ")}</span>
+                    </Link>
                   ))}
                 </div>
               </div>
@@ -500,11 +622,20 @@ function Detail({ product }) {
                   product.pack && settings.feeBattery === ""
                     ? t("Battery delivery confirmed by phone", "ব্যাটারি ডেলিভারি ফোনে নিশ্চিত করা হয়")
                     : product.pack
-                      ? t(`Battery delivery ${taka(settings.feeBattery)}`, `ব্যাটারি ডেলিভারি ${taka(settings.feeBattery)}`)
-                      : t(`Delivery from ${taka(settings.feeDhaka)}`, `ডেলিভারি ${taka(settings.feeDhaka)} থেকে`),
+                      ? t("Battery delivery {0}", "ব্যাটারি ডেলিভারি {0}", taka(settings.feeBattery))
+                      : t("Delivery from {0}", "ডেলিভারি {0} থেকে", taka(settings.feeDhaka)),
                 ],
-                settings.payEmi && [HandCoinsIcon, <Link key="emi" to={`/emi?product=${product.id}`} className={textLink}>{t("Ask about EMI for this product", "এই পণ্যের কিস্তি সম্পর্কে জানুন")}</Link>],
-                here.length > 0 && [MapPinIcon, t(`In stock at ${here.join(", ")}`, `স্টকে আছে: ${here.join(", ")}`)],
+                product.pack && settings.payEmi && [HandCoinsIcon, <Link key="emi" to={`/emi?product=${product.id}`} className={textLink}>{t("Ask about EMI for this product", "এই পণ্যের কিস্তি সম্পর্কে জানুন")}</Link>],
+                product.pack && [
+                  ClipboardListIcon,
+                  <Dialog key="request">
+                    <DialogTrigger className={cn("text-left", textLink)}>{t("Fill in the request form", "অনুরোধ ফর্ম পূরণ করুন")}</DialogTrigger>
+                    <DialogContent title={t("Battery request form", "ব্যাটারি অনুরোধ ফর্ম")}>
+                      <BatteryRequestForm product={product} price={price} qty={qty} />
+                    </DialogContent>
+                  </Dialog>,
+                ],
+                here.length > 0 && [MapPinIcon, t("In stock at {0}", "স্টকে আছে: {0}", here.join(", "))],
               ]
                 .filter(Boolean)
                 .map(([icon, text], i) => (
@@ -517,7 +648,7 @@ function Detail({ product }) {
 
             <Accordion type="single" collapsible defaultValue="about" className="mt-4">
               <AccordionItem value="about" title={t("Description", "বিবরণ")}>
-                {pick(product.description)}
+                <Rich>{pick(product.description)}</Rich>
               </AccordionItem>
               <AccordionItem value="delivery" title={t("Delivery & payment", "ডেলিভারি ও পেমেন্ট")}>
                 <p>
@@ -527,18 +658,17 @@ function Detail({ product }) {
                         "ব্যাটারি ডেলিভারি ও চার্জ আমাদের টিম ফোনে নিশ্চিত করে।",
                       )
                     : product.pack
-                      ? t(`Battery delivery ${taka(settings.feeBattery)}`, `ব্যাটারি ডেলিভারি ${taka(settings.feeBattery)}`)
-                      : t(
-                          `Delivery ${taka(settings.feeDhaka)} in Dhaka, ${taka(settings.feeOutside)} elsewhere`,
-                          `ডেলিভারি ঢাকায় ${taka(settings.feeDhaka)}, ঢাকার বাইরে ${taka(settings.feeOutside)}`,
-                        )}
+                      ? t("Battery delivery {0}", "ব্যাটারি ডেলিভারি {0}", taka(settings.feeBattery))
+                      : t("Delivery {0} in Dhaka, {1} elsewhere", "ডেলিভারি ঢাকায় {0}, ঢাকার বাইরে {1}", taka(settings.feeDhaka), taka(settings.feeOutside))}
                 </p>
-                <p className="mt-2">
-                  {t("Want to pay in instalments?", "কিস্তিতে কিনতে চান?")}{" "}
-                  <Link to={`/emi?product=${product.id}`} className={cn("text-foreground", textLink)}>
-                    {t("Request EMI", "EMI অনুরোধ করুন")}
-                  </Link>
-                </p>
+                {product.pack && settings.payEmi && (
+                  <p className="mt-2">
+                    {t("Want to pay in instalments?", "কিস্তিতে কিনতে চান?")}{" "}
+                    <Link to={`/emi?product=${product.id}`} className={cn("text-foreground", textLink)}>
+                      {t("Request EMI", "EMI অনুরোধ করুন")}
+                    </Link>
+                  </p>
+                )}
               </AccordionItem>
               <AccordionItem value="warranty" title={t("Warranty & returns", "ওয়ারেন্টি ও রিটার্ন")}>
                 <p>{pick(product.warranty)}</p>

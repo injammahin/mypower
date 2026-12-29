@@ -37,10 +37,10 @@ function ProductRow({ product, onAdd, onGo }) {
   );
 }
 
-/** Floating chat. The answers come from `askAssistant`, which is a rule-based demo until a real model is connected. */
+/** Floating chat. The answers come from `askAssistant`, which follows rules and uses only shop data. */
 export function Assistant({ raised }) {
   const { t, lang } = useT();
-  const { products, faqs, settings } = useStore();
+  const { products, faqs, settings, texts } = useStore();
   const catalog = useCatalog();
   const { addToCart } = useShopActions();
   const [open, setOpen] = useState(false);
@@ -92,7 +92,7 @@ export function Assistant({ raised }) {
     track("assistant_message");
     let a;
     try {
-      a = await askAssistant(question, { products, faqs, settings, lang, catalog }, memory.current);
+      a = await askAssistant(question, { products, faqs, settings, texts, lang, catalog }, memory.current);
     } catch {
       a = { text: t("Something went wrong. Please try again.", "একটি সমস্যা হয়েছে। আবার চেষ্টা করুন।") };
     }

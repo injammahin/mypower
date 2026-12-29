@@ -1,45 +1,52 @@
-# MyPower Technology: storefront and admin demo
+# MyPower Technology: storefront and admin panel
 
-React 19, Vite, Tailwind CSS 4, shadcn/ui components on Radix, Lucide icons and the Geist and Anek Bangla fonts. Frontend only: all data is saved in the visitor's browser.
+React 19, Vite, Tailwind CSS 4, shadcn/ui components on Radix, Lucide icons and the Geist and Anek Bangla fonts. The data comes from the Laravel 12 API in `../backend`.
 
 ## Run it
 
-Needs Node.js 22.12 or newer.
+Needs Node.js 22.12 or newer, PHP 8.2, Composer and MySQL (XAMPP is fine).
 
 ```bash
+# backend, http://127.0.0.1:8010
+cd backend
+composer install
+copy .env.example .env && php artisan key:generate   # first time only
+php artisan migrate --seed                           # first time only: tables, first admin, sample records
+composer start
+php artisan test
+
+# frontend, http://localhost:5174 (Vite prints the address)
+cd frontend
 npm install
-npm run dev            # http://localhost:5173
+npm run dev
 npm run build          # production site in dist/
-npm run build:single   # one self-contained HTML file in dist-single/
+npm run texts          # after changing a sentence in the code: refills Admin > Website words
 ```
 
-Deploy `dist/` to Vercel, Netlify or any static host. `vercel.json` and `public/_redirects` already send every route to `index.html`.
+- Everyone signs in at `/login`. Staff go to `/admin`, customers to `/account`.
+- What a person sees in `/admin` follows their role. The menus and actions a role can have are listed in `backend/config/access.php`, and the server checks every one of them.
 
-- Shop: `/`
-- Admin: `/admin`, then choose a role. There are no passwords in this demo. The panel is white; the moon button switches it to night view.
-- Demo sign-in and tracking codes appear on the screen because no SMS is sent.
-- Demo coupons: `WELCOME5`, `RIDE2000`
-- Demo records (orders, messages, EMI, warranty, reviews, stock changes) are marked "demo". Clear them or bring them back under Admin > Settings.
-- To start clean: Admin > Settings > Reset everything
+## Put it online
+
+`/api/*` and `/uploads/*` must reach the backend. On the static host, put rewrites for those two **before** the rule that sends every route to `index.html` (`vercel.json`, `public/_redirects`). In the backend `.env`, set `APP_URL`, `FRONTEND_URL`, `APP_ENV=production`, `APP_DEBUG=false` and the database. Back up the database and `backend/public/uploads`. `BACKEND_URL` tells `npm run build` and `npm run dev` where the backend is.
 
 ## Where things are
 
 | Path | What it holds |
 | --- | --- |
-| `src/data/catalogue.js` | Products, categories, brands, specification fields |
-| `src/data/photos.js` | Product cut-outs, original photos and photo credits |
-| `src/lib/assistant.js` | The shop assistant's answers. Rule-based demo, no AI model |
-| `src/data/content.js` | Contact details, fees, banners, FAQs, policies, statuses |
-| `src/data/access.js` | Admin roles and permissions |
-| `src/store/index.js` | Every action (cart, orders, stock, requests). Replace these bodies with `/api/v1` calls |
-| `src/store/demoData.js` | Invented records for the admin panel |
-| `src/store/migrate.js` | Updates data saved by an older version of the demo |
+| `src/store/index.js` | Every action, and the data from the API |
+| `src/lib/api.js` | Calls to the API |
+| `src/data/content.js` | Order and payment statuses |
+| `src/data/photos.js` | Built-in product cut-outs and photos |
+| `src/data/texts.json` | Every sentence of the website, made by `npm run texts` |
+| `src/lib/assistant.js` | The shop assistant's answers. Rule-based, no AI model |
 | `src/lib/analytics.js` | Campaign tracking, GA4 and Meta Pixel (only after consent) |
 | `seo/plugin.js` | Writes the sitemap, robots.txt and one HTML file per page after a build |
-| `src/components/ui` | shadcn/ui-style building blocks |
-| `src/components/site` | Header, cart, product photos, logo |
-| `src/pages`, `src/admin` | Screens |
-| `src/index.css` | Colours, type and the 1px corner radius (`--radius-*`) |
+| `src/components`, `src/pages`, `src/admin` | Building blocks, website and admin screens |
+| `../backend/config/access.php` | Menus and actions for roles |
+| `../backend/app/Http/Controllers/Api` | The API |
+| `../backend/app/Support/Gateway.php` | SSLCommerz |
+| `../backend/database/seed/site.json` | First content and sample records |
 
 Text is bilingual: `t("English", "বাংলা")`. The admin panel is in English.
 
@@ -58,11 +65,8 @@ Link previews and the sitemap use `https://www.mypowerbd.com`, or the Vercel pro
 - **Policies** are short drafts, marked as drafts on the page.
 - **Logo** is redrawn from the leaflet. Swap in the original vector file.
 
-## Not real yet (needs a backend)
+## Not built yet
 
-- Data shared between devices. Each browser has its own copy.
-- Staff passwords, and permission checks on the server. The roles here only control this browser.
-- Real payments confirmed by the provider, SMS codes, email and courier links.
-- Stock and price checks inside a database transaction.
-- File storage, backups and server-rendered pages. Products added in the admin are not in the sitemap until then.
+- SMS and email. A customer who forgets a password calls, and staff set a new one under Customers.
+- Courier links.
 - A real AI model behind the assistant (see the note at the top of `src/lib/assistant.js`).

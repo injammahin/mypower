@@ -38,6 +38,7 @@ export default function Shop({ offers = false, brandPage = false }) {
   const [drag, setDrag] = useState(null);
   const products = useStore((s) => s.products);
   const searched = useStore((s) => s.searched);
+  const offersPhoto = useStore((s) => s.images.offers);
   const found = catalog.category(slug);
   const category = catalog.shown(found) ? found : undefined;
   const q = params.get("q") ?? "";
@@ -51,7 +52,7 @@ export default function Shop({ offers = false, brandPage = false }) {
   }, [products, q, slug, offers, catalog, brand]);
 
   const title = q
-    ? t(`Results for “${q}”`, `“${q}” এর ফলাফল`)
+    ? t("Results for “{0}”", "“{0}” এর ফলাফল", q)
     : offers
       ? t("Offers", "অফার")
       : category
@@ -194,7 +195,7 @@ export default function Shop({ offers = false, brandPage = false }) {
   const browse = !q && !offers && !brand;
   const parent = catalog.category(category?.parent) ?? category;
   const family = parent ? catalog.children(parent.slug) : [];
-  const scene = category ? categoryScene(category) : offers ? scenes.audio : null;
+  const scene = category ? categoryScene(category) : offers ? (offersPhoto ? { src: offersPhoto } : scenes.audio) : null;
 
   return (
     <>
@@ -284,7 +285,7 @@ export default function Shop({ offers = false, brandPage = false }) {
         <div className="min-w-0">
           <div className="sticky top-16 z-30 -mx-4 mb-4 flex items-center gap-3 border-b bg-background px-4 py-3 sm:mx-0 sm:px-0 lg:top-[4.75rem]">
             <p className="mr-auto text-sm text-muted-foreground" role="status">
-              {t(results.length === 1 ? "1 product" : `${results.length} products`, `${results.length}টি পণ্য`)}
+              {t(results.length === 1 ? "1 product" : "{0} products", "{0}টি পণ্য", results.length)}
             </p>
             <Button variant="outline" className="px-4 lg:hidden" onClick={() => setDrawer(true)}>
               <Icon icon={SlidersHorizontalIcon} />
@@ -311,7 +312,7 @@ export default function Shop({ offers = false, brandPage = false }) {
                   key={c.id}
                   type="button"
                   onClick={c.off}
-                  aria-label={t(`Remove filter ${c.label}`, `${c.label} ফিল্টার বাদ দিন`)}
+                  aria-label={t("Remove filter {0}", "{0} ফিল্টার বাদ দিন", c.label)}
                   className="flex items-center gap-2 rounded-lg bg-muted px-3 py-1.5 text-sm transition-colors hover:bg-border"
                 >
                   {c.label}
@@ -342,10 +343,7 @@ export default function Shop({ offers = false, brandPage = false }) {
           {results.length > PER_PAGE && (
             <div className="mt-12 grid justify-items-center gap-4">
               <p className="text-sm tabular-nums text-muted-foreground">
-                {t(
-                  `Showing ${Math.min(shown, results.length)} of ${results.length}`,
-                  `${results.length}টির মধ্যে ${Math.min(shown, results.length)}টি দেখানো হচ্ছে`,
-                )}
+                {t("Showing {0} of {1}", "{1}টির মধ্যে {0}টি দেখানো হচ্ছে", Math.min(shown, results.length), results.length)}
               </p>
               <span className="h-px w-48 bg-border" aria-hidden="true">
                 <span
@@ -367,7 +365,7 @@ export default function Shop({ offers = false, brandPage = false }) {
           <div className="grow overflow-y-auto px-5">{filters}</div>
           <div className="border-t p-4">
             <Button size="lg" className="w-full" onClick={() => setDrawer(false)}>
-              {t(`Show ${results.length} products`, `${results.length}টি পণ্য দেখুন`)}
+              {t("Show {0} products", "{0}টি পণ্য দেখুন", results.length)}
             </Button>
           </div>
         </SheetContent>

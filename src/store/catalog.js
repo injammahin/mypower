@@ -41,6 +41,12 @@ export function useCatalog() {
   return useMemo(() => makeCatalog(categories, brands), [categories, brands]);
 }
 
+/** The batteries that the home and about pages draw to scale: the first three with battery facts that are not kept off the home page. */
+export function useBatteries() {
+  const products = useStore((s) => s.products);
+  return useMemo(() => products.filter((p) => p.pack && !p.offHome && p.status === "published").slice(0, 3), [products]);
+}
+
 /** The cut-out product that stands for a category, in the shape ProductArt expects. */
 export const categoryCut = (c) =>
   c?.image ? { type: "charger", photo: c.image } : (categoryArt[c?.slug]?.art ?? categoryArt[c?.parent]?.art ?? { type: "charger", img: "charger" });

@@ -1,32 +1,85 @@
 import { useState } from "react";
 import { toast } from "sonner";
-import { ArrowDownIcon, ArrowUpIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpIcon, InboxIcon, Loader2Icon, PencilIcon, PlusIcon, SearchIcon, Trash2Icon } from "lucide-react";
+import { RichField } from "./Editor";
+import { PhotoInput } from "./Photos";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Switch } from "@/components/ui/controls";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogTrigger } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/form";
 import { Icon } from "@/components/ui/icon";
 import { Badge, Table, Td, Th } from "@/components/ui/misc";
 import { Select } from "@/components/ui/select";
-import { can } from "@/data/access";
-import { cn, readPhoto, uid } from "@/lib/utils";
-import { useStore } from "@/store";
+import { cn, uid } from "@/lib/utils";
+import { can, useStore } from "@/store";
 
 export const useCan = () => {
   const s = useStore();
   return (permission) => can(s, permission);
 };
 
-/** Shows what the store answered. Returns true when the change was saved. */
-export function act(result, message) {
-  if (result?.error) {
-    toast.error(result.error);
+/** Waits for the server, then shows what it answered. Resolves to true when the change was saved. */
+export async function act(result, message) {
+  const r = await result;
+  if (r?.error) {
+    toast.error(r.error);
     return false;
   }
   if (message) toast.success(message);
   return true;
 }
 
+/** A button that shows it is working until `onClick` has finished, so nobody has to press twice. */
+export function Busy({ onClick, children, disabled, ...props }) {
+  const [busy, setBusy] = useState(false);
+  return (
+    <Button
+      {...props}
+      disabled={busy || disabled}
+      onClick={async (e) => {
+        setBusy(true);
+        await onClick(e);
+        setBusy(false);
+      }}
+    >
+      {busy && <Icon icon={Loader2Icon} className="animate-spin" />}
+      {children}
+    </Button>
+  );
+}
+
+/** Asks "are you sure?" before `onYes`. The child is the button that opens the question. */
+export function Ask({ title, text = "This cannot be undone.", yes = "Yes, delete", onYes, children }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger asChild>{children}</DialogTrigger>
+      <DialogContent title={title} description={text} className="max-w-md">
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="ghost" onClick={() => setOpen(false)}>
+            No, keep it
+          </Button>
+          <Busy
+            variant="destructive"
+            onClick={async () => {
+              await onYes();
+              setOpen(false);
+            }}
+          >
+            {yes}
+          </Busy>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+export const DeleteIcon = ({ label, title, text, onYes }) => (
+  <Ask title={title} text={text} onYes={onYes}>
+    <Button variant="ghost" size="icon" className="size-9 hover:text-destructive" aria-label={label} title="Delete">
+      <Icon icon={Trash2Icon} />
+    </Button>
+  </Ask>
+);
 export const orderTone = (status) =>
   ({ pending: "pending", delivered: "good", completed: "good", cancelled: "bad", returned: "bad", return_requested: "bad" })[status] ?? "info";
 export const payTone = (status) => ({ paid: "good", refunded: "bad", partially_refunded: "bad", partial: "info" })[status] ?? "default";
@@ -45,29 +98,38 @@ export const StatusBadge = ({ status, tone, className }) => (
 );
 
 export const Page = ({ title, intro, actions, children }) => (
-  <div className="mx-auto max-w-[100rem] p-4 sm:p-6 lg:p-8">
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
-      <div>
-        <h1 className="text-2xl font-normal tracking-tight lg:text-3xl">{title}</h1>
-        {intro && <p className="mt-1 max-w-[70ch] text-sm text-muted-foreground">{intro}</p>}
+  <div className="p-4 sm:p-6 lg:p-8">
+    {title && (
+      <div className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight lg:text-[1.75rem]">{title}</h1>
+          {intro && <p className="mt-1 max-w-[70ch] text-sm text-muted-foreground">{intro}</p>}
+        </div>
+        <div className="flex flex-wrap gap-2">{actions}</div>
       </div>
-      <div className="flex flex-wrap gap-2">{actions}</div>
-    </div>
+    )}
     {children}
   </div>
 );
 export const Panel = ({ title, action, className, children }) => (
-  <section className={cn("min-w-0 rounded-xl border bg-card", className)}>
+  <section className={cn("min-w-0 lifted rounded-xl border bg-card", className)}>
     {title && (
       <header className="flex min-h-14 items-center justify-between gap-3 border-b px-5 py-2.5">
-        <h2 className="text-base">{title}</h2>
+        <h2 className="text-base font-semibold">{title}</h2>
         {action}
       </header>
     )}
     {children}
   </section>
 );
-export const Empty = ({ children }) => <p className="px-5 py-14 text-center text-sm text-muted-foreground">{children}</p>;
+export const Empty = ({ children, icon = InboxIcon }) => (
+  <div className="grid justify-items-center gap-3 px-5 py-12 text-center text-sm text-muted-foreground">
+    <span className="tint grid size-12 place-items-center rounded-xl">
+      <Icon icon={icon} className="text-xl" />
+    </span>
+    <p className="max-w-[46ch]">{children}</p>
+  </div>
+);
 export const Filters = ({ children }) => <div className="mb-4 flex flex-wrap items-center gap-2.5">{children}</div>;
 
 /** A filter list with an "all" choice first. */
@@ -81,7 +143,10 @@ export const Pick = ({ label, all, value, onChange, options, className }) => (
   />
 );
 export const Search = ({ value, onChange, placeholder }) => (
-  <Input type="search" value={value} onChange={(e) => onChange(e.target.value)} aria-label={placeholder} placeholder={placeholder} className="h-10 max-w-sm text-sm" />
+  <span className="relative w-full max-w-sm">
+    <Icon icon={SearchIcon} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
+    <Input type="search" value={value} onChange={(e) => onChange(e.target.value)} aria-label={placeholder} placeholder={placeholder} className="h-10 pl-10 text-sm" />
+  </span>
 );
 
 /** A plain list of facts. */
@@ -98,51 +163,21 @@ export const Facts = ({ rows }) => (
   </dl>
 );
 
-/** Upload, preview and remove one photo. */
-export function PhotoInput({ label = "Photo", hint = "JPG, PNG or WebP", value, onChange, max = 1200, className }) {
-  const [error, setError] = useState("");
-  return (
-    <div className={cn("grid content-start gap-2", className)}>
-      <Field label={label} hint={hint} error={error}>
-        <Input
-          type="file"
-          accept="image/png,image/jpeg,image/webp"
-          className="h-auto py-2 text-sm"
-          onChange={async (e) => {
-            const file = e.target.files[0];
-            if (!file) return;
-            e.target.value = "";
-            setError("");
-            try {
-              onChange(await readPhoto(file, max));
-            } catch {
-              setError("That file is not an image we can read");
-            }
-          }}
-        />
-      </Field>
-      {value && (
-        <span className="relative w-fit">
-          <img src={value} alt="" className="max-h-36 rounded-lg border bg-muted object-contain" />
-          <Button size="icon" variant="outline" className="absolute right-1 top-1 size-8" aria-label="Remove photo" onClick={() => onChange(null)}>
-            <Icon icon={XIcon} />
-          </Button>
-        </span>
-      )}
-    </div>
-  );
-}
-
 export const On = ({ on }) => <StatusBadge status={on ? "active" : "off"} tone={on ? "good" : "default"} />;
 export const Mover = ({ list, item, peers }) => {
-  const moveIn = useStore((s) => s.moveIn);
+  const sortIn = useStore((s) => s.sortIn);
   const i = peers.indexOf(item.id);
+  const move = (step) => {
+    const ids = [...peers];
+    [ids[i], ids[i + step]] = [ids[i + step], ids[i]];
+    return act(sortIn(list, ids));
+  };
   return (
     <>
-      <Button variant="ghost" size="icon" className="size-8" disabled={i === 0} aria-label="Move up" onClick={() => act(moveIn(list, item.id, -1, peers))}>
+      <Button variant="ghost" size="icon" className="size-8" disabled={i === 0} aria-label="Move up" onClick={() => move(-1)}>
         <Icon icon={ArrowUpIcon} />
       </Button>
-      <Button variant="ghost" size="icon" className="size-8" disabled={i === peers.length - 1} aria-label="Move down" onClick={() => act(moveIn(list, item.id, 1, peers))}>
+      <Button variant="ghost" size="icon" className="size-8" disabled={i === peers.length - 1} aria-label="Move down" onClick={() => move(1)}>
         <Icon icon={ArrowDownIcon} />
       </Button>
     </>
@@ -150,18 +185,22 @@ export const Mover = ({ list, item, peers }) => {
 };
 
 /** One field of a record form. `get` and `set` take a dotted path such as "name.en". */
-export function FormField({ field: { key, label, type, options, wide, hint, render }, get, set, item }) {
+export function FormField({ field: { key, label, type, options, wide, hint, max, placeholder, render }, get, set, item }) {
   const className = wide ? "sm:col-span-2" : "";
   const value = get(key);
   if (render) return render({ get, set, item });
   if (type === "switch")
     return (
-      <label className={cn("flex items-center gap-3 self-center", className)}>
+      <label className={cn("flex cursor-pointer items-center gap-3 self-center rounded-lg border bg-muted/50 px-4 py-3", className)}>
         <Switch checked={!!value} onCheckedChange={(v) => set(key, v)} />
-        {label}
+        <span>
+          {label}
+          {hint && <span className="block text-sm text-muted-foreground">{hint}</span>}
+        </span>
       </label>
     );
-  if (type === "photo") return <PhotoInput label={label} hint={hint} value={value} onChange={(v) => set(key, v)} className={className} />;
+  if (type === "photo") return <PhotoInput label={label} hint={hint} max={max} value={value} onChange={(v) => set(key, v)} className={className} />;
+  if (type === "rich") return <RichField label={label} hint={hint} value={value} onChange={(v) => set(key, v)} className="sm:col-span-2" />;
   if (type === "many")
     return (
       <fieldset className={cn("grid gap-2", className)}>
@@ -190,6 +229,8 @@ export function FormField({ field: { key, label, type, options, wide, hint, rend
       ) : (
         <Input
           type={type ?? "text"}
+          placeholder={placeholder}
+          autoComplete={type === "password" ? "new-password" : undefined}
           value={value ?? ""}
           onChange={(e) => set(key, type === "number" ? (e.target.value === "" ? null : +e.target.value) : e.target.value)}
         />
@@ -200,6 +241,7 @@ export function FormField({ field: { key, label, type, options, wide, hint, rend
 
 /** Edits a copy of a record. `check` returns a message when something is wrong. */
 export function RecordForm({ initial, fields, check, onSave, label }) {
+  const [busy, setBusy] = useState(false);
   const [item, setItem] = useState(() => structuredClone(initial));
   const [error, setError] = useState("");
   const get = (path) => path.split(".").reduce((o, k) => o?.[k], item);
@@ -217,11 +259,16 @@ export function RecordForm({ initial, fields, check, onSave, label }) {
     <form
       noValidate
       className="grid gap-4 sm:grid-cols-2"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
+        if (busy) return;
         const next = structuredClone(item);
-        const problem = check?.(next) || onSave(next)?.error;
-        if (problem) setError(problem);
+        const problem = check?.(next);
+        if (problem) return setError(problem);
+        setBusy(true);
+        const r = await onSave(next);
+        setBusy(false);
+        if (r?.error) setError(r.error);
       }}
     >
       {fields.map((f) => (
@@ -232,20 +279,23 @@ export function RecordForm({ initial, fields, check, onSave, label }) {
           {error}
         </p>
       )}
-      <Button type="submit" className="sm:col-span-2">
-        {label}
+      <Button type="submit" size="lg" className="sm:col-span-2" disabled={busy}>
+        {busy && <Icon icon={Loader2Icon} className="animate-spin" />}
+        {busy ? "Saving…" : label}
       </Button>
     </form>
   );
 }
 
 /** List, add, edit, order and delete the records of a simple list in the store. */
-export function ListEditor({ list, title, intro, singular, columns, blank, fields, check, ordered, filter, embedded }) {
+export function ListEditor({ list, title, intro, singular, columns, blank, fields, check, ordered, filter, embedded, icon }) {
   const store = useStore();
+  const allowed = useCan();
+  const mayEdit = allowed(`${list}.update`);
   const [item, setItem] = useState(null);
   const rows = store[list].filter(filter ?? (() => true));
   if (ordered) rows.sort((a, b) => a.order - b.order);
-  const add = (
+  const add = allowed(`${list}.create`) && (
     <Button onClick={() => setItem({ id: uid(), ...(ordered ? { order: rows.length + 1 } : {}), ...structuredClone(blank) })}>
       <Icon icon={PlusIcon} />
       Add {singular.toLowerCase()}
@@ -272,22 +322,20 @@ export function ListEditor({ list, title, intro, singular, columns, blank, field
                   ))}
                   <Td>
                     <div className="flex justify-end">
-                      {ordered && <Mover list={list} item={x} peers={rows.map((r) => r.id)} />}
-                      <Button variant="ghost" size="icon" className="size-8" aria-label={`Edit ${singular.toLowerCase()}`} onClick={() => setItem(x)}>
-                        <Icon icon={PencilIcon} />
-                      </Button>
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        className="size-8"
-                        aria-label={`Delete ${singular.toLowerCase()}`}
-                        onClick={() => {
-                          if (act(store.removeFrom(list, x.id)))
-                            toast(`${singular} deleted`, { action: { label: "Undo", onClick: () => act(store.saveIn(list, x), "Restored") } });
-                        }}
-                      >
-                        <Icon icon={Trash2Icon} />
-                      </Button>
+                      {ordered && mayEdit && <Mover list={list} item={x} peers={rows.map((r) => r.id)} />}
+                      {mayEdit && (
+                        <Button variant="ghost" size="icon" className="size-9" title="Edit" aria-label={`Edit ${singular.toLowerCase()}`} onClick={() => setItem(x)}>
+                          <Icon icon={PencilIcon} />
+                        </Button>
+                      )}
+                      {allowed(`${list}.delete`) && (
+                        <DeleteIcon
+                          label={`Delete ${singular.toLowerCase()}`}
+                          title={`Delete this ${singular.toLowerCase()}?`}
+                          text={`“${x.name?.en ?? x.title?.en ?? x.q?.en ?? x.code ?? x.name}” will be removed from the website.`}
+                          onYes={() => act(store.removeFrom(list, x.id), `${singular} deleted`)}
+                        />
+                      )}
                     </div>
                   </Td>
                 </tr>
@@ -295,7 +343,7 @@ export function ListEditor({ list, title, intro, singular, columns, blank, field
             </tbody>
           </Table>
         ) : (
-          <Empty>Nothing here yet.</Empty>
+          <Empty icon={icon}>Nothing here yet. {add && `Press “Add ${singular.toLowerCase()}” to make the first one.`}</Empty>
         )}
       </Panel>
       <Dialog open={!!item} onOpenChange={() => setItem(null)}>
@@ -306,9 +354,12 @@ export function ListEditor({ list, title, intro, singular, columns, blank, field
               fields={fields}
               label={`Save ${singular.toLowerCase()}`}
               check={(x) => check?.(x, store[list])}
-              onSave={(x) => {
-                const r = store.saveIn(list, x);
-                if (act(r, `${singular} saved`)) setItem(null);
+              onSave={async (x) => {
+                const r = await store.saveIn(list, x);
+                if (!r.error) {
+                  toast.success(`${singular} saved`);
+                  setItem(null);
+                }
                 return r;
               }}
             />
@@ -349,7 +400,7 @@ export const DataTable = ({ rows, cols, empty = "Nothing in this period." }) =>
       </thead>
       <tbody>
         {rows.map((r, i) => (
-          <tr key={r.id ?? r.no ?? i} className="hover:bg-muted/60">
+          <tr key={r.id ?? r.no ?? i} className="transition-colors hover:bg-muted/60">
             {cols.map(([h, show, right]) => (
               <Td key={h} className={cn(right && "text-right tabular-nums")}>
                 {show(r)}

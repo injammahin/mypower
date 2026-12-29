@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import NotFound from "./NotFound";
 import { EnquiryForm } from "@/components/site/EnquiryForm";
+import { Rich } from "@/components/site/Rich";
 import { waLink } from "@/components/site/Layout";
 import { Crumbs, PageHead } from "@/components/site/PageHead";
 import { Accordion, AccordionItem } from "@/components/ui/accordion";
@@ -12,21 +13,23 @@ import { ProductArt } from "@/components/site/ProductArt";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/form";
-import { easyBike, photoCredits, scenes } from "@/data/photos";
+import { easyBike, scenes } from "@/data/photos";
+import { plain } from "@/lib/texts";
 import { useSeo, useT } from "@/lib/i18n";
 import { cn, track } from "@/lib/utils";
 import { useStore } from "@/store";
-import { useCatalog } from "@/store/catalog";
+import { useBatteries, useCatalog } from "@/store/catalog";
 
 export function Brands() {
   const { t, pick } = useT();
   const { brands } = useCatalog();
+  const head = useStore((s) => s.images.brands);
   const products = useStore((s) => s.products).filter((p) => p.status === "published");
   useSeo(t("Brands", "ব্র্যান্ড"));
   return (
     <>
       <PageHead
-        scene={scenes.audio}
+        scene={head ? { src: head } : scenes.audio}
         title={t("Brands", "ব্র্যান্ড")}
         intro={t("Choose a brand to see its products.", "পণ্য দেখতে একটি ব্র্যান্ড বেছে নিন।")}
       />
@@ -48,7 +51,7 @@ export function Brands() {
                     <span>
                       {b.logo ? <img src={b.logo} alt={b.name} className="h-7 max-w-28 object-contain object-left" /> : <span className="block text-lg sm:text-xl">{b.name}</span>}
                       <span className="text-sm text-muted-foreground">
-                        {own.length ? t(own.length === 1 ? "1 product" : `${own.length} products`, `${own.length}টি পণ্য`) : t("Coming soon", "শীঘ্রই আসছে")}
+                        {own.length ? t(own.length === 1 ? "1 product" : "{0} products", "{0}টি পণ্য", own.length) : t("Coming soon", "শীঘ্রই আসছে")}
                       </span>
                       {pick(b.intro) && <span className="mt-1 hidden text-sm text-muted-foreground sm:block">{pick(b.intro)}</span>}
                     </span>
@@ -122,37 +125,29 @@ export function Branches() {
 }
 
 export function About() {
-  const { t } = useT();
+  const { t, pick } = useT();
+  const { about, images } = useStore();
+  const batteries = useBatteries();
+  const longest = Math.max(...batteries.map((p) => p.pack.len));
+  const picture = images.about ? { src: images.about } : easyBike;
   useSeo(t("About MyPower", "আমাদের কথা"));
   return (
     <>
       <PageHead
-        title={t("Power for the people who keep Bangladesh moving", "যারা বাংলাদেশকে সচল রাখেন, তাদের জন্য শক্তি")}
+        title={pick(about.title)}
         crumbs={<Crumbs items={[[t("About MyPower", "আমাদের কথা")]]} />}
       />
       <img
-        src={easyBike.src}
-        srcSet={easyBike.srcSet}
+        src={picture.src}
+        srcSet={picture.srcSet}
         sizes="100vw"
-        alt={t("A battery rickshaw carrying a passenger", "যাত্রীসহ একটি ব্যাটারিচালিত রিকশা")}
+        alt={images.about ? "" : t("A battery rickshaw carrying a passenger", "যাত্রীসহ একটি ব্যাটারিচালিত রিকশা")}
         className="aspect-[3/2] w-full object-cover object-[50%_58%] lg:aspect-[2/1] lg:object-[50%_45%]"
       />
       <div className="wrap grid gap-6 pt-14 lg:grid-cols-2 lg:gap-20 lg:pt-20">
-        <div className="text-xl leading-relaxed lg:text-2xl">
-          <p>
-            {t(
-              "An easy-bike driver earns by the trip, so a battery is a working tool. MyPower Technology sells LiFePO₄ lithium packs for easy-bikes and shows the numbers that matter: voltage, capacity, energy, size and weight.",
-              "ইজি বাইক চালকের আয় হয় প্রতি ট্রিপে, তাই ব্যাটারি তার কাজের হাতিয়ার। মাই পাওয়ার টেকনোলজি ইজি বাইকের জন্য LiFePO₄ লিথিয়াম ব্যাটারি বিক্রি করে এবং দরকারি সব তথ্য পরিষ্কার জানায়: ভোল্টেজ, ক্যাপাসিটি, শক্তি, মাপ ও ওজন।",
-            )}
-          </p>
-        </div>
+        <Rich className="text-xl leading-relaxed lg:text-2xl">{pick(about.left)}</Rich>
         <div className="grid content-start gap-7 text-muted-foreground lg:pt-1.5 lg:text-lg">
-          <p>
-            {t(
-              "We also sell mobile phones, audio, smartwatches and accessories, online and from our Dhaka head office.",
-              "আমরা মোবাইল ফোন, অডিও, স্মার্টওয়াচ ও এক্সেসরিজও বিক্রি করি, অনলাইনে এবং ঢাকার হেড অফিস থেকে।",
-            )}
-          </p>
+          <Rich>{pick(about.right)}</Rich>
           <div className="flex gap-3">
             <Button asChild variant="default">
               <Link to="/category/lithium-batteries">{t("See the batteries", "ব্যাটারি দেখুন")}</Link>
@@ -163,33 +158,26 @@ export function About() {
           </div>
         </div>
       </div>
-      <section className="wrap pt-20 lg:pt-28">
-        <h2 className="h-section mb-8">{t("Three batteries, drawn to scale", "তিনটি ব্যাটারি, আসল মাপের অনুপাতে")}</h2>
-        <div className="grid items-end gap-5 sm:grid-cols-[700fr_840fr_955fr]">
-          {[
-            ["b51", "51.2V 178Ah", 700, "mypower-51-2v-178ah"],
-            ["b64s", "64V 178Ah", 840, "mypower-64v-178ah"],
-            ["b64l", "64V 206Ah", 955, "mypower-64v-206ah"],
-          ].map(([img, name, mm, slug]) => (
-            <Link
-              key={img}
-              to={`/product/${slug}`}
-              className="group w-[var(--w)] sm:w-auto"
-              style={{ "--w": `${(mm / 955) * 100}%` }}
-            >
-              <ProductArt
-                art={{ type: "battery", img }}
-                sizes="(min-width: 640px) 30vw, 92vw"
-                className="h-auto p-0 transition-transform duration-700 ease-out group-hover:-translate-y-1"
-              />
-              <span className="mt-8 flex justify-between gap-3 border-t pt-4 text-sm">
-                {name}
-                <span className="tabular-nums text-muted-foreground">{mm} mm</span>
-              </span>
-            </Link>
-          ))}
-        </div>
-      </section>
+      {batteries.length > 0 && (
+        <section className="wrap pt-20 lg:pt-28">
+          <h2 className="h-section mb-8">{t("Three batteries, drawn to scale", "তিনটি ব্যাটারি, আসল মাপের অনুপাতে")}</h2>
+          <div className="grid items-end gap-5 sm:grid-cols-[var(--cols)]" style={{ "--cols": batteries.map((p) => `${p.pack.len}fr`).join(" ") }}>
+            {batteries.map((p) => (
+              <Link key={p.id} to={`/product/${p.slug}`} className="group w-[var(--w)] sm:w-auto" style={{ "--w": `${(p.pack.len / longest) * 100}%` }}>
+                <ProductArt
+                  art={p.art}
+                  sizes="(min-width: 640px) 30vw, 92vw"
+                  className="h-auto p-0 transition-transform duration-700 ease-out group-hover:-translate-y-1"
+                />
+                <span className="mt-8 flex justify-between gap-3 border-t pt-4 text-sm">
+                  {p.specs.voltage} {p.specs.capacity}
+                  <span className="tabular-nums text-muted-foreground">{p.pack.len} mm</span>
+                </span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
     </>
   );
 }
@@ -250,7 +238,7 @@ export function Faq() {
     data: {
       "@context": "https://schema.org",
       "@type": "FAQPage",
-      mainEntity: faqs.map((f) => ({ "@type": "Question", name: pick(f.q), acceptedAnswer: { "@type": "Answer", text: pick(f.a) } })),
+      mainEntity: faqs.map((f) => ({ "@type": "Question", name: pick(f.q), acceptedAnswer: { "@type": "Answer", text: plain(pick(f.a)) } })),
     },
   });
   const list = faqs.filter((f) =>
@@ -277,7 +265,7 @@ export function Faq() {
                 .filter((f) => pick(f.topic) === topic)
                 .map((f) => (
                   <AccordionItem key={f.id} value={f.id} title={pick(f.q)}>
-                    {pick(f.a)}
+                    <Rich>{pick(f.a)}</Rich>
                   </AccordionItem>
                 ))}
             </Accordion>
@@ -301,7 +289,7 @@ export function Policy() {
   const { t, pick } = useT();
   const pages = useStore((s) => s.pages).filter((x) => x.status !== "hidden");
   const p = pages.find((x) => x.id === slug);
-  useSeo(p ? pick(p.seoTitle) || pick(p.title) : "404", p ? pick(p.seoText) || pick(p.body[0]?.text) : undefined);
+  useSeo(p ? pick(p.seoTitle) || pick(p.title) : "404", p ? pick(p.seoText) || plain(pick(p.body[0]?.text)).slice(0, 160) : undefined);
   if (!p) return <NotFound />;
   return (
     <>
@@ -332,10 +320,10 @@ export function Policy() {
               )}
             </p>
           )}
-          {p.body.map(({ heading, text }) => (
-            <section key={heading.en} className="mb-7">
+          {p.body.map(({ heading, text }, i) => (
+            <section key={i} className="mb-7">
               <h2 className="text-2xl">{pick(heading)}</h2>
-              <p className="mt-1 whitespace-pre-line text-lg">{pick(text)}</p>
+              <Rich className="mt-1 text-lg">{pick(text)}</Rich>
             </section>
           ))}
         </div>
@@ -347,6 +335,7 @@ export function Policy() {
 /** Names the photographers whose licence asks for it. */
 export function Credits() {
   const { t } = useT();
+  const credits = useStore((s) => s.credits);
   const title = t("Photo credits", "ছবির কৃতজ্ঞতা");
   useSeo(title);
   return (
@@ -360,8 +349,8 @@ export function Credits() {
       />
       <div className="wrap max-w-3xl! pt-10">
         <ul>
-          {photoCredits.map((c) => (
-            <li key={c.link} className="flex flex-wrap justify-between gap-x-6 border-b py-4">
+          {credits.map((c) => (
+            <li key={c.id} className="flex flex-wrap justify-between gap-x-6 border-b py-4">
               <a href={c.link} target="_blank" rel="noreferrer" className="underline-offset-4 hover:underline">
                 {c.title}, {c.by}
               </a>

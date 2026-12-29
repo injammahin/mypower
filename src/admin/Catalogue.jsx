@@ -1,6 +1,6 @@
 import { PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
-import { ListEditor, Mover, On, Page, Panel, RecordForm, act } from "./shared";
+import { DeleteIcon, ListEditor, Mover, On, Page, Panel, RecordForm, act, useCan } from "./shared";
 import { ProductArt } from "@/components/site/ProductArt";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/controls";
@@ -55,6 +55,8 @@ function SpecFields({ get, set }) {
 export function Categories() {
   const { categories, products, saveIn, removeFrom } = useStore();
   const catalog = useCatalog();
+  const allowed = useCan();
+  const mayEdit = allowed("categories.update");
   const [item, setItem] = useState(null);
   const top = catalog.all.filter((c) => !c.parent);
   const rows = catalog.tree;
@@ -77,10 +79,12 @@ export function Categories() {
       title="Categories"
       intro="The shop menu, home page and filters are built from this list. Use the arrows to change the order."
       actions={
-        <Button onClick={() => setItem(blank())}>
-          <Icon icon={PlusIcon} />
-          Add category
-        </Button>
+        allowed("categories.create") && (
+          <Button onClick={() => setItem(blank())}>
+            <Icon icon={PlusIcon} />
+            Add category
+          </Button>
+        )
       }
     >
       <Panel>
@@ -112,13 +116,13 @@ export function Categories() {
                 </Td>
                 <Td>
                   <div className="flex justify-end">
-                    <Mover list="categories" item={c} peers={rows.filter((x) => (x.parent ?? null) === (c.parent ?? null)).map((x) => x.id)} />
-                    <Button variant="ghost" size="icon" className="size-8" aria-label={`Edit ${c.name.en}`} onClick={() => setItem(c)}>
-                      <Icon icon={PencilIcon} />
-                    </Button>
-                    <Button variant="ghost" size="icon" className="size-8" aria-label={`Delete ${c.name.en}`} onClick={() => act(removeFrom("categories", c.id), "Category deleted")}>
-                      <Icon icon={Trash2Icon} />
-                    </Button>
+                    {mayEdit && <Mover list="categories" item={c} peers={rows.filter((x) => (x.parent ?? null) === (c.parent ?? null)).map((x) => x.id)} />}
+                    {mayEdit && (
+                      <Button variant="ghost" size="icon" className="size-9" title="Edit" aria-label={`Edit ${c.name.en}`} onClick={() => setItem(c)}>
+                        <Icon icon={PencilIcon} />
+                      </Button>
+                    )}
+                    {allowed("categories.delete") && <DeleteIcon label={`Delete ${c.name.en}`} title={`Delete “${c.name.en}”?`} text="Only a category without products can be deleted." onYes={() => act(removeFrom("categories", c.id), "Category deleted")} />}
                   </div>
                 </Td>
               </tr>
@@ -161,14 +165,14 @@ export function Categories() {
                 c.name.bn ||= c.name.en;
                 c.intro.bn ||= c.intro.en;
                 c.slug = slugify(c.slug || c.name.en);
-                c.specs = c.specs.filter((x) => x.label.en.trim()).map((x) => ({ ...x, label: { en: x.label.en, bn: x.label.bn || x.label.en } }));
+                c.specs = (c.specs ?? []).filter((x) => x.label.en.trim()).map((x) => ({ ...x, label: { en: x.label.en, bn: x.label.bn || x.label.en } }));
                 if (!c.name.en.trim()) return "Add an English name";
                 if (!c.slug) return "Add a web address in English letters";
                 if (categories.some((x) => x.id !== c.id && x.slug === c.slug)) return "Another category uses this web address";
               }}
-              onSave={(c) => {
-                const result = saveIn("categories", c);
-                if (act(result, "Category saved")) setItem(null);
+              onSave={async (c) => {
+                const result = await saveIn("categories", c);
+                if (await act(result, "Category saved")) setItem(null);
                 return result;
               }}
             />

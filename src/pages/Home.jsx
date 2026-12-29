@@ -6,6 +6,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { CategoryPicture } from "@/components/site/CategoryPicture";
 import { EnquiryForm } from "@/components/site/EnquiryForm";
 import { waLink } from "@/components/site/Layout";
+import { Rich } from "@/components/site/Rich";
 import { ProductArt } from "@/components/site/ProductArt";
 import { ProductGrid, useShopActions } from "@/components/site/ProductCard";
 import { Accordion, AccordionItem } from "@/components/ui/accordion";
@@ -14,12 +15,11 @@ import { Card } from "@/components/ui/card";
 import { Slider } from "@/components/ui/controls";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { easyBike } from "@/data/photos";
-import { useSeo, useT } from "@/lib/i18n";
+import { useSeo, useSiteName, useT } from "@/lib/i18n";
 import { cn, formatDate, taka, track } from "@/lib/utils";
 import { useStore } from "@/store";
-import { useCatalog } from "@/store/catalog";
+import { useBatteries, useCatalog } from "@/store/catalog";
 
-const useBatteries = () => useStore((s) => s.products).filter((p) => p.pack && p.status === "published");
 const kwh = (p) => (p.pack.wh / 1000).toFixed(1);
 
 function ModelPicker({ batteries, value, onChange, className }) {
@@ -213,7 +213,7 @@ function Categories() {
                 <span>
                   <h3 className={cn("font-normal", i ? "text-lg lg:text-xl" : "text-2xl lg:text-4xl")}>{pick(c.name)}</h3>
                   {i ? (
-                    <span className="mt-0.5 block text-sm text-[#b4c3cf]">{t(n === 1 ? "1 product" : `${n} products`, `${n}টি পণ্য`)}</span>
+                    <span className="mt-0.5 block text-sm text-[#b4c3cf]">{t(n === 1 ? "1 product" : "{0} products", "{0}টি পণ্য", n)}</span>
                   ) : (
                     <span className="mt-2 block max-w-[36ch] text-sm text-[#b4c3cf] sm:text-base">{pick(c.intro)}</span>
                   )}
@@ -341,12 +341,9 @@ function PackSimulator() {
       <div className="wrap py-16 lg:py-24">
         <div className="grid items-end gap-6 lg:grid-cols-[1.4fr_auto] lg:gap-16">
           <div>
-            <h2 className="h-section">{t(`${cells} cells working as one`, `${cells}টি সেল, একসাথে এক শক্তি`)}</h2>
+            <h2 className="h-section">{t("{0} cells working as one", "{0}টি সেল, একসাথে এক শক্তি", cells)}</h2>
             <p className="mt-3 max-w-[58ch] text-muted-foreground">
-              {t(
-                `Each LiFePO₄ cell is 3.2V. Put ${cells} in series and you get ${volts}V. Drag the charge level to see how much energy is stored.`,
-                `প্রতিটি LiFePO₄ সেল 3.2V। ${cells}টি সেল সিরিজে জুড়ে হয় ${volts}V। চার্জ লেভেল টেনে দেখুন কতটা শক্তি জমা আছে।`,
-              )}
+              {t("Each LiFePO₄ cell is 3.2V. Put {0} in series and you get {1}V. Drag the charge level to see how much energy is stored.", "প্রতিটি LiFePO₄ সেল 3.2V। {0}টি সেল সিরিজে জুড়ে হয় {1}V। চার্জ লেভেল টেনে দেখুন কতটা শক্তি জমা আছে।", cells, volts)}
             </p>
           </div>
           <ModelPicker className="justify-self-start" batteries={batteries} value={p.id} onChange={setId} />
@@ -468,7 +465,8 @@ export const isLive = (b) => b.active && (!b.start || b.start <= today()) && (!b
 function Banner({ banner }) {
   const { t, pick } = useT();
   const phone = useStore((s) => s.settings.phone);
-  const picture = banner.image ? { src: banner.image } : easyBike;
+  const own = useStore((s) => s.images.banner);
+  const picture = banner.image || own ? { src: banner.image || own } : easyBike;
   const external = banner.link.startsWith("http");
   return (
     <section className="dark relative mt-24 overflow-hidden bg-[#0a1621] text-foreground lg:mt-32">
@@ -477,7 +475,7 @@ function Banner({ banner }) {
           src={picture.src}
           srcSet={picture.srcSet}
           sizes="(min-width: 1024px) 68vw, 100vw"
-          alt={banner.image ? "" : t("A battery rickshaw carrying a passenger", "যাত্রীসহ একটি ব্যাটারিচালিত রিকশা")}
+          alt={banner.image || own ? "" : t("A battery rickshaw carrying a passenger", "যাত্রীসহ একটি ব্যাটারিচালিত রিকশা")}
           loading="lazy"
           className="size-full object-cover object-[50%_60%]"
         />
@@ -486,7 +484,7 @@ function Banner({ banner }) {
       <div className="wrap relative pb-16 pt-4 lg:grid lg:min-h-[42rem] lg:grid-cols-[1.55fr_1fr] lg:items-center lg:py-20">
         <div className="lg:col-start-2">
           <h2 className="h-section">{pick(banner.title)}</h2>
-          <p className="mt-3 max-w-[46ch] text-[#b4c3cf] lg:text-lg">{pick(banner.text)}</p>
+          <Rich className="mt-3 max-w-[46ch] text-[#b4c3cf] lg:text-lg">{pick(banner.text)}</Rich>
           <div className="mt-8 flex flex-wrap gap-3">
             {banner.link && pick(banner.label) ? (
               <Button asChild size="lg" variant="accent">
@@ -538,7 +536,7 @@ export function BrandStrip() {
           <li key={b.slug} className="border-b border-r">
             <Link to={`/brand/${b.slug}`} className="grid h-36 place-content-center justify-items-center text-center transition-colors duration-300 hover:bg-[#0a1621] hover:text-white">
               {b.logo ? <img src={b.logo} alt={b.name} className="h-9 w-28 object-contain" /> : <span className="text-2xl tracking-tight">{b.name}</span>}
-              <span className="mt-1 text-sm opacity-65">{n ? t(n === 1 ? "1 product" : `${n} products`, `${n}টি পণ্য`) : t("Coming soon", "শীঘ্রই আসছে")}</span>
+              <span className="mt-1 text-sm opacity-65">{n ? t(n === 1 ? "1 product" : "{0} products", "{0}টি পণ্য", n) : t("Coming soon", "শীঘ্রই আসছে")}</span>
             </Link>
           </li>
         );
@@ -580,15 +578,70 @@ function CustomerReviews() {
   );
 }
 
-export default function Home() {
+function Banners() {
+  const live = useStore((s) => s.banners)
+    .filter(isLive)
+    .sort((a, b) => a.order - b.order);
+  return live.map((b) => <Banner key={b.id} banner={b} />);
+}
+
+function ShopByBrand() {
+  const { t } = useT();
+  return (
+    <section className="wrap pt-20 lg:pt-28">
+      <h2 className="h-section mb-8">{t("Shop by brand", "ব্র্যান্ড অনুযায়ী দেখুন")}</h2>
+      <BrandStrip />
+    </section>
+  );
+}
+
+function Questions() {
   const { t, pick } = useT();
-  const { faqs, banners, settings } = useStore();
-  const live = banners.filter(isLive).sort((a, b) => a.order - b.order);
+  const faqs = useStore((s) => s.faqs);
+  return (
+    <section className="wrap grid gap-14 pt-20 lg:grid-cols-[1.2fr_1fr] lg:gap-20 lg:pt-28">
+      <div>
+        <h2 className="h-section mb-4">{t("Before you buy", "কেনার আগে জেনে নিন")}</h2>
+        <Accordion type="single" collapsible defaultValue={faqs[0]?.id}>
+          {faqs.slice(0, 5).map((f) => (
+            <AccordionItem key={f.id} value={f.id} title={pick(f.q)}>
+              <Rich>{pick(f.a)}</Rich>
+            </AccordionItem>
+          ))}
+        </Accordion>
+      </div>
+      <Card className="self-start border-0 bg-muted p-6 sm:p-10 lg:sticky lg:top-28">
+        <h2 className="mb-1 text-xl">{t("Ask us anything", "প্রশ্ন আছে? জানান")}</h2>
+        <p className="mb-6 text-sm text-muted-foreground">{t("Leave your number and we will call you back.", "নম্বর দিয়ে রাখুন, আমরা কল করব।")}</p>
+        <EnquiryForm />
+      </Card>
+    </section>
+  );
+}
+
+/** The parts of the page. Admin > Home page decides which ones show, and in what order. */
+const sections = {
+  hero: Hero,
+  assurance: Assurance,
+  categories: Categories,
+  range: BatteryRange,
+  simulator: PackSimulator,
+  featured: Featured,
+  banners: Banners,
+  brands: ShopByBrand,
+  reviews: CustomerReviews,
+  faq: Questions,
+};
+
+export default function Home() {
+  const { t } = useT();
+  const { home, settings } = useStore();
+  const siteName = useSiteName();
   useSeo(t("Lithium batteries for easy-bikes, phones and accessories", "ইজি বাইকের লিথিয়াম ব্যাটারি, ফোন ও এক্সেসরিজ"), undefined, {
     data: {
       "@context": "https://schema.org",
       "@type": "Store",
-      name: "MyPower Technology",
+      name: siteName,
       url: window.location.origin,
       telephone: `+88${settings.phone.replace(/\D/g, "")}`,
       email: settings.email,
@@ -598,37 +651,10 @@ export default function Home() {
   });
   return (
     <>
-      <Hero />
-      <Assurance />
-      <Categories />
-      <BatteryRange />
-      <PackSimulator />
-      <Featured />
-      {live.map((b) => (
-        <Banner key={b.id} banner={b} />
-      ))}
-      <section className="wrap pt-20 lg:pt-28">
-        <h2 className="h-section mb-8">{t("Shop by brand", "ব্র্যান্ড অনুযায়ী দেখুন")}</h2>
-        <BrandStrip />
-      </section>
-      <CustomerReviews />
-      <section className="wrap grid gap-14 pt-20 lg:grid-cols-[1.2fr_1fr] lg:gap-20 lg:pt-28">
-        <div>
-          <h2 className="h-section mb-4">{t("Before you buy", "কেনার আগে জেনে নিন")}</h2>
-          <Accordion type="single" collapsible defaultValue={faqs[0]?.id}>
-            {faqs.slice(0, 5).map((f) => (
-              <AccordionItem key={f.id} value={f.id} title={pick(f.q)}>
-                {pick(f.a)}
-              </AccordionItem>
-            ))}
-          </Accordion>
-        </div>
-        <Card className="self-start border-0 bg-muted p-6 sm:p-10 lg:sticky lg:top-28">
-          <h2 className="mb-1 text-xl">{t("Ask us anything", "প্রশ্ন আছে? জানান")}</h2>
-          <p className="mb-6 text-sm text-muted-foreground">{t("Leave your number and we will call you back.", "নম্বর দিয়ে রাখুন, আমরা কল করব।")}</p>
-          <EnquiryForm />
-        </Card>
-      </section>
+      {home.sections.map(({ id, on }) => {
+        const Section = on && sections[id];
+        return Section ? <Section key={id} /> : null;
+      })}
     </>
   );
 }

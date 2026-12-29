@@ -2,7 +2,9 @@ import { ArchiveIcon, CopyIcon, DownloadIcon, EllipsisIcon, ExternalLinkIcon, Ey
 import { useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Empty, Filters, Page, Panel, PhotoInput, Pick, Search, StatusBadge, act, useCan } from "./shared";
+import { RichField } from "./Editor";
+import { PhotoInput } from "./Photos";
+import { Ask, Busy, Empty, Filters, Page, Panel, Pick, Search, StatusBadge, act, useCan } from "./shared";
 import { ProductArt } from "@/components/site/ProductArt";
 import { Button } from "@/components/ui/button";
 import { Checkbox, Switch } from "@/components/ui/controls";
@@ -13,7 +15,6 @@ import { Icon } from "@/components/ui/icon";
 import { Table, Td, Th } from "@/components/ui/misc";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { swatches } from "@/data/catalogue";
 import { cn, downloadCsv, formatDate, slugify, taka, uid } from "@/lib/utils";
 import { useStore } from "@/store";
 import { categoryCut, useCatalog } from "@/store/catalog";
@@ -25,10 +26,10 @@ const newVariant = () => ({ id: uid(), sku: "", barcode: "", options: {}, price:
 const blank = (catalog) => ({
   id: uid(),
   slug: "",
-  category: "accessories",
+  category: (catalog.category("accessories") ?? catalog.tree[0])?.slug,
   extra: [],
   brand: catalog.brands[0]?.slug,
-  art: categoryCut(catalog.category("accessories")),
+  art: categoryCut(catalog.category("accessories") ?? catalog.tree[0]),
   gallery: [],
   video: "",
   name: words(),
@@ -46,7 +47,7 @@ const blank = (catalog) => ({
 const text = (v) => (v && typeof v === "object" ? v.en : v);
 
 function ProductForm({ initial, onClose }) {
-  const { products, saveProduct } = useStore();
+  const { products, saveProduct, swatches } = useStore();
   const catalog = useCatalog();
   const [p, setP] = useState(() => ({ ...blank(catalog), ...structuredClone(initial) }));
   const [errors, setErrors] = useState({});
@@ -64,7 +65,8 @@ function ProductForm({ initial, onClose }) {
       </Field>
     ));
 
-  const save = () => {
+  const setPack = (k, v) => set("pack", { ...p.pack, [k]: v });
+  const save = async () => {
     const slug = p.slug || slugify(p.name.en);
     const e = {};
     if (!p.name.en.trim()) e.name = "Add an English name";
@@ -78,10 +80,12 @@ function ProductForm({ initial, onClose }) {
     });
     // A draft may be incomplete. A published product may not.
     if (p.status === "published") for (const d of specs) if (d.required && !text(p.specs[d.key])) e[`spec-${d.key}`] = "Needed before you publish";
+    const pack = p.pack && { ...p.pack, wh: p.pack.wh || Math.round(p.pack.volts * p.pack.ah), hours: [p.pack.hours?.[0], p.pack.hours?.[1] || p.pack.hours?.[0]] };
+    if (pack && !(pack.volts > 0 && pack.ah > 0 && pack.cells > 0 && pack.len > 0 && pack.kg > 0 && pack.hours[0] > 0)) e.pack = "Fill in every battery number, or switch battery facts off";
     setErrors(e);
     const first = Object.keys(e)[0];
     if (first) {
-      setTab(first.startsWith("spec-") ? "specs" : first === "video" ? "media" : ["name", "slug"].includes(first) ? "basic" : "variants");
+      setTab(first.startsWith("spec-") || first === "pack" ? "specs" : first === "video" ? "media" : ["name", "slug"].includes(first) ? "basic" : "variants");
       toast.error("Fix the marked fields, then save");
       return;
     }
@@ -97,7 +101,8 @@ function ProductForm({ initial, onClose }) {
       seoTitle: both(p.seoTitle),
       seoText: both(p.seoText),
     };
-    if (act(saveProduct(next), p.status === "published" ? "Product saved and live in the shop" : "Product saved")) onClose();
+    if (pack) next.pack = pack;
+    if (await act(saveProduct(next), p.status === "published" ? "Product saved and live in the shop" : "Product saved")) onClose();
   };
 
   return (
@@ -123,7 +128,7 @@ function ProductForm({ initial, onClose }) {
           <Field label="Main category">
             <Select
               value={p.category}
-              onValueChange={(c) => setP((s) => ({ ...s, category: c, art: { ...categoryCut(catalog.category(c)), photo: s.art.photo, alt: s.art.alt }, pack: c === initial.category ? initial.pack : undefined }))}
+              onValueChange={(c) => setP((s) => ({ ...s, category: c, art: { ...categoryCut(catalog.category(c)), photo: s.art.photo, alt: s.art.alt }, pack: c === initial.category ? initial.pack : s.pack }))}
               options={catalog.tree.map((c) => ({ value: c.slug, label: c.parent ? `${catalog.category(c.parent)?.name.en}: ${c.name.en}` : c.name.en }))}
             />
           </Field>
@@ -144,7 +149,7 @@ function ProductForm({ initial, onClose }) {
             </div>
           </fieldset>
           {pair("short", "Short line")}
-          {pair("description", "Description", Textarea)}
+          <RichField className="sm:col-span-2" label="Description" value={p.description} onChange={(v) => set("description", v)} />
           <Field label="Web address" error={errors.slug} hint={`/product/${p.slug || slugify(p.name.en) || "…"}${existing ? ". The old address keeps working." : ""}`}>
             <Input value={p.slug} placeholder={slugify(p.name.en)} onChange={(e) => set("slug", e.target.value.toLowerCase().replace(/[^a-z0-9-]+/g, "-"))} />
           </Field>
@@ -169,7 +174,7 @@ function ProductForm({ initial, onClose }) {
               <ProductArt art={p.art} />
             </div>
             <div className="grid content-start gap-4">
-              <PhotoInput label="Main photo" hint="At least 1200 px wide. A plain or transparent background looks best." value={p.art.photo} onChange={(photo) => set("art", { ...p.art, photo: photo ?? undefined })} max={1600} />
+              <PhotoInput label="Main photo" hint="At least 1200 px wide, on a plain background." value={p.art.photo} onChange={(photo) => set("art", { ...p.art, photo: photo ?? undefined })} max={1600} />
               <Field label="Describe the photo" hint="Read aloud to people who cannot see it, and used by search engines">
                 <Input value={p.art.alt ?? ""} placeholder={p.name.en} onChange={(e) => set("art", { ...p.art, alt: e.target.value })} />
               </Field>
@@ -193,7 +198,7 @@ function ProductForm({ initial, onClose }) {
                 ))}
               </ul>
             )}
-            {p.gallery.length < MAX_PHOTOS && <PhotoInput label="Add a photo" onChange={(src) => src && set("gallery", [...p.gallery, { src, alt: "" }])} />}
+            {p.gallery.length < MAX_PHOTOS && <PhotoInput label="Add another photo" onChange={(src) => src && set("gallery", [...p.gallery, { src, alt: "" }])} />}
           </div>
           <Field label="Video link (optional)" hint="A YouTube link or an .mp4 address" error={errors.video}>
             <Input value={p.video ?? ""} onChange={(e) => set("video", e.target.value.trim())} />
@@ -260,6 +265,48 @@ function ProductForm({ initial, onClose }) {
           <p className="text-sm text-muted-foreground sm:col-span-2">
             {specs.length ? "Fields with * are needed before you publish. Empty fields are not shown to customers." : "This category has no specification fields yet. Add them under Categories."}
           </p>
+          <div className="grid gap-4 rounded-xl border bg-muted/40 p-5 sm:col-span-2 sm:grid-cols-4">
+            <label className="flex items-center gap-3 sm:col-span-4">
+              <Switch checked={!!p.pack} onCheckedChange={(on) => set("pack", on ? (initial.pack ?? { volts: "", ah: "", wh: "", cells: "", len: "", kg: "", hours: ["", ""] }) : undefined)} />
+              <span>
+                This is an easy-bike battery
+                <span className="block text-sm text-muted-foreground">Turns on EMI, the request form, the size drawing and the charge simulator.</span>
+              </span>
+            </label>
+            {p.pack && (
+              <>
+                {[
+                  ["volts", "Voltage (V)"],
+                  ["ah", "Capacity (Ah)"],
+                  ["wh", "Energy (Wh)"],
+                  ["cells", "Cells in series"],
+                  ["len", "Length (mm)"],
+                  ["kg", "Weight (kg)"],
+                ].map(([k, label]) => (
+                  <Field key={k} label={label} hint={k === "wh" ? "Empty: volts × Ah" : undefined}>
+                    <Input type="number" min="0" step="any" value={p.pack[k] ?? ""} onChange={(e) => setPack(k, e.target.value === "" ? "" : +e.target.value)} />
+                  </Field>
+                ))}
+                {["from", "to"].map((l, i) => (
+                  <Field key={l} label={`Full charge, ${l} (hours)`}>
+                    <Input type="number" min="0" step="any" value={p.pack.hours?.[i] ?? ""} onChange={(e) => setPack("hours", [0, 1].map((j) => (j === i ? +e.target.value || "" : (p.pack.hours?.[j] ?? ""))))} />
+                  </Field>
+                ))}
+                <label className="flex items-center gap-3 sm:col-span-4">
+                  <Switch checked={!p.offHome} onCheckedChange={(on) => set("offHome", !on)} />
+                  <span>
+                    Show in the battery parts of the home and About pages
+                    <span className="block text-sm text-muted-foreground">Those parts show the first three batteries that have this on.</span>
+                  </span>
+                </label>
+                {errors.pack && (
+                  <p role="alert" className="text-sm font-medium text-destructive sm:col-span-4">
+                    {errors.pack}
+                  </p>
+                )}
+              </>
+            )}
+          </div>
         </TabsContent>
 
         <TabsContent value="delivery" className="grid gap-4 sm:grid-cols-2">
@@ -278,7 +325,7 @@ function ProductForm({ initial, onClose }) {
           {pair("seoText", "Search description", Textarea, { placeholder: p.short.en, maxLength: 170 })}
           <div className="rounded-lg border p-4 sm:col-span-2">
             <p className="text-sm text-muted-foreground">How it can look in Google</p>
-            <p className="mt-2 text-lg text-teal">{p.seoTitle?.en || p.name.en || "Product name"} | MyPower Technology</p>
+            <p className="mt-2 text-lg text-teal">{p.seoTitle?.en || p.name.en || "Product name"} | MyPower</p>
             <p className="text-sm text-muted-foreground">{p.seoText?.en || p.short.en || "The short line is used when this is empty."}</p>
           </div>
         </TabsContent>
@@ -287,20 +334,21 @@ function ProductForm({ initial, onClose }) {
         <Button variant="ghost" onClick={onClose}>
           Cancel
         </Button>
-        <Button onClick={save}>Save product</Button>
+        <Busy onClick={save}>Save product</Busy>
       </div>
     </>
   );
 }
 
 export default function Products() {
-  const { products, settings, setProductStatus } = useStore();
+  const { products, settings, setProductStatus, deleteProduct } = useStore();
   const catalog = useCatalog();
   const allowed = useCan();
-  const mayEdit = allowed("product.update");
+  const mayEdit = allowed("products.update");
+  const mayAdd = allowed("products.create");
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const [edit, setEdit] = useState(() => (params.get("new") && mayEdit ? blank(catalog) : null));
+  const [edit, setEdit] = useState(() => (params.get("new") && mayAdd ? blank(catalog) : null));
   const get = (k) => params.get(k) ?? "";
   const patch = (k, v) => {
     const n = new URLSearchParams(params);
@@ -369,7 +417,7 @@ export default function Products() {
             <Icon icon={DownloadIcon} />
             Export CSV
           </Button>
-          {mayEdit && (
+          {mayAdd && (
             <Button onClick={() => setEdit(blank(catalog))}>
               <Icon icon={PlusIcon} />
               Add product
@@ -460,10 +508,12 @@ export default function Products() {
                                 <Icon icon={p.status === "published" ? EyeOffIcon : EyeIcon} />
                                 {p.status === "published" ? "Unpublish" : "Publish…"}
                               </DropdownMenuItem>
-                              <DropdownMenuItem onSelect={() => duplicate(p)}>
-                                <Icon icon={CopyIcon} />
-                                Duplicate
-                              </DropdownMenuItem>
+                              {mayAdd && (
+                                <DropdownMenuItem onSelect={() => duplicate(p)}>
+                                  <Icon icon={CopyIcon} />
+                                  Duplicate
+                                </DropdownMenuItem>
+                              )}
                               {p.status !== "archived" && (
                                 <DropdownMenuItem onSelect={() => act(setProductStatus(p.id, "archived"), "Archived. Old orders keep its details.")}>
                                   <Icon icon={ArchiveIcon} />
@@ -474,6 +524,13 @@ export default function Products() {
                           )}
                         </DropdownMenuContent>
                       </DropdownMenu>
+                      {allowed("products.delete") && (
+                        <Ask title={`Delete “${p.name.en}”?`} text="Its page, photos and prices go away. To keep the record, choose Archive in the menu instead." onYes={() => act(deleteProduct(p.id), "Product deleted")}>
+                          <Button variant="ghost" size="icon" className="hover:text-destructive" title="Delete" aria-label={`Delete ${p.name.en}`}>
+                            <Icon icon={Trash2Icon} />
+                          </Button>
+                        </Ask>
+                      )}
                     </div>
                   </Td>
                 </tr>

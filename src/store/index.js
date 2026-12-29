@@ -1,115 +1,61 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import { can, currentStaff, seedStaff } from "@/data/access";
-import { seedBrands, seedCategories, seedProducts } from "@/data/catalogue";
-import {
-  defaultSettings,
-  isOpen,
-  nextStatuses,
-  reasonNeeded,
-  seedBanners,
-  seedBranches,
-  seedCoupons,
-  seedFaqs,
-  seedHome,
-  seedPages,
-} from "@/data/content";
+import { isOpen } from "@/data/content";
 import { attribution } from "@/lib/analytics";
-import { taka, track, uid } from "@/lib/utils";
+import { api, setToken, whenSignedOut } from "@/lib/api";
+import { readPhoto, track } from "@/lib/utils";
 import { inside } from "./catalog";
-import { makeDemo, withDemo, withoutDemo } from "./demoData";
-import { migrate } from "./migrate";
 
 /**
- * The whole demo "backend" lives here and is saved in the browser.
- * To connect the real API, replace the body of each action with a request to /api/v1.
+ * Everything on the website comes from the database through the API. This store keeps the copy that the pages show.
+ * Only the visitor's own things (cart, language, wishlist, sign-in) are kept in the browser.
  */
 
-// Falls back to memory when the browser blocks localStorage (for example in a sandboxed preview).
+// Falls back to memory when the browser blocks localStorage.
 const memory = {};
-const safeStorage = {
-  getItem: (k) => {
-    try {
-      return localStorage.getItem(k);
-    } catch {
-      return memory[k] ?? null;
-    }
-  },
-  setItem: (k, v) => {
-    try {
-      localStorage.setItem(k, v);
-    } catch (e) {
-      memory[k] = v;
-      if (e?.name === "QuotaExceededError") window.dispatchEvent(new Event("mypower:storage-full"));
-    }
-  },
-  removeItem: (k) => {
-    try {
-      localStorage.removeItem(k);
-    } catch {
-      delete memory[k];
-    }
-  },
-};
-
-const now = () => new Date().toISOString();
-
-export const seed = () => ({
-  ...structuredClone({
-    categories: seedCategories,
-    brands: seedBrands,
-    products: seedProducts,
-    coupons: seedCoupons,
-    faqs: seedFaqs,
-    branches: seedBranches,
-    settings: defaultSettings,
-    home: seedHome,
-    banners: seedBanners,
-    pages: seedPages,
-    staff: seedStaff,
-  }),
-  seo: {}, // path -> { title, text }
-  // orders, requests ({ kind: "enquiry" | "emi" | "warranty" | "claim", … }), reviews, movements and audit
-  ...makeDemo(seedProducts),
-});
-
-const nextOrderNo = (orders, prefix) => {
-  const last = Math.max(0, ...orders.filter((o) => !o.demo).map((o) => +o.no.split("-").at(-1) || 0));
-  return `${prefix || "MP"}-${new Date().getFullYear()}-${String(last + 1).padStart(6, "0")}`;
-};
-
-// Stock ------------------------------------------------------------------------
-// `variant.at` holds the units free to sell in each branch and `variant.stock` is their total.
-
-const withStock = (v, at) => ({ ...v, at, stock: Object.values(at).reduce((n, x) => n + x, 0) });
-
-/** Takes units from the preferred branch first, then from the others. Returns the variant and where the units came from. */
-function takeStock(v, qty, prefer) {
-  const at = { ...v.at };
-  const from = {};
-  let left = qty;
-  for (const b of new Set([prefer, ...Object.keys(at)])) {
-    const n = Math.min(at[b] ?? 0, left);
-    if (n > 0) {
-      at[b] -= n;
-      from[b] = n;
-      left -= n;
-    }
+const guard = (fn, other) => (...a) => {
+  try {
+    return fn(...a);
+  } catch {
+    return other(...a);
   }
-  return { variant: withStock(v, at), from, left };
+};
+const safeStorage = {
+  getItem: guard((k) => localStorage.getItem(k), (k) => memory[k] ?? null),
+  setItem: guard((k, v) => localStorage.setItem(k, v), (k, v) => void (memory[k] = v)),
+  removeItem: guard((k) => localStorage.removeItem(k), (k) => void delete memory[k]),
+};
+
+// Records ------------------------------------------------------------------------
+
+const staffOnly = ["orders", "requests", "movements", "audit", "media", "coupons"];
+const newestFirst = new Set(["orders", "requests", "reviews", "movements", "audit", "media"]);
+const idOf = (list, x) => (list === "orders" ? x.no : x.id);
+
+/** Brings an answer of the admin API, { upsert, remove, set }, into the store. */
+function merge(s, { upsert = {}, remove = {}, set = {}, full }) {
+  const out = { ...set };
+  for (const [list, rows] of Object.entries(upsert)) {
+    // Lists that visitors see too stay as they are when this person's role may not open them.
+    if (full && (rows.length || staffOnly.includes(list))) {
+      out[list] = rows;
+      continue;
+    }
+    if (!rows.length) continue;
+    const next = new Map(rows.map((x) => [idOf(list, x), x]));
+    const kept = s[list].map((x) => {
+      const id = idOf(list, x);
+      const y = next.get(id) ?? x;
+      next.delete(id);
+      return y;
+    });
+    out[list] = newestFirst.has(list) ? [...next.values(), ...kept] : [...kept, ...next.values()];
+  }
+  for (const [list, ids] of Object.entries(remove)) out[list] = (out[list] ?? s[list]).filter((x) => !ids.includes(idOf(list, x)));
+  return out;
 }
-const giveStock = (v, from) => withStock(v, Object.entries(from).reduce((at, [b, n]) => ({ ...at, [b]: (at[b] ?? 0) + n }), { ...v.at }));
 
-const mapVariants = (products, fn) => products.map((p) => ({ ...p, variants: p.variants.map((v) => fn(v, p)) }));
-
-/** Puts every item of an order back where it came from. */
-const returnItems = (s, order) =>
-  mapVariants(s.products, (v) => {
-    const i = order.items.find((x) => x.vid === v.id);
-    return i ? giveStock(v, i.from ?? { [order.branch ?? s.branches[0].id]: i.qty }) : v;
-  });
-
-/** Units promised to open orders but not sent yet. Demo orders never took any stock. */
+/** Units promised to open orders but not sent yet. Sample orders never took any stock. */
 export const reservedUnits = (orders, vid, branch) =>
   orders
     .filter((o) => !o.demo && isOpen(o))
@@ -117,45 +63,41 @@ export const reservedUnits = (orders, vid, branch) =>
     .filter((i) => i.vid === vid)
     .reduce((n, i) => n + (branch ? (i.from?.[branch] ?? 0) : i.qty), 0);
 
-const moves = (items, order, reason, sign, who) =>
-  items.flatMap((i) =>
-    Object.entries(i.from ?? {}).map(([branch, n]) => ({ id: uid(), at: now(), sku: i.sku, branch, delta: sign * n, reason: `${reason} ${order}`, who })),
-  );
-
-// Coupons ----------------------------------------------------------------------
-
-/** Why a coupon cannot be used right now, or null when it can. */
-export function couponProblem(c, { lines, orders, categories }) {
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Dhaka" });
-  if (!c?.active || (c.end && c.end < today)) return "inactive";
-  if (c.start && c.start > today) return "early";
-  if (c.limit && orders.filter((o) => o.totals.coupon === c.code && o.status !== "cancelled").length >= c.limit) return "used";
-  const base = couponBase(c, lines, categories);
-  if (!base) return "category";
-  if (base < c.minOrder) return "min";
-  return null;
+export function paidOf(order) {
+  const sum = (type) => (order.payment.log ?? []).filter((x) => x.type === type).reduce((n, x) => n + x.amount, 0);
+  // Older orders have a status but no payment lines.
+  const paid = order.payment.log?.length ? sum("received") : order.payment.status === "paid" ? order.totals.total : 0;
+  return { paid, refunded: sum("refund") };
 }
-const couponBase = (c, lines, categories) =>
-  lines
-    .filter((l) => !c.categories?.length || c.categories.some((slug) => inside(categories, l.product, slug)))
-    .reduce((n, l) => n + l.price * l.qty, 0);
 
-/** Joins cart lines with live products and calculates every total. The order uses these same numbers. */
+// Who may do what ------------------------------------------------------------------
+
+/** `permission` is "menu.action", such as "products.update". The server checks the same thing again on every request. */
+export const can = (s, permission) => !!s.me?.role && (s.me.role.super || s.me.role.permissions.includes(permission));
+/** No branches chosen means every branch. */
+export const mayTouch = (s, branch) => !!s.me?.role && (s.me.role.super || !s.me.branches.length || s.me.branches.includes(branch));
+
+// Cart -----------------------------------------------------------------------------
+
+/** Joins cart lines with live products and calculates every total. The server calculates the same numbers again before it takes an order. */
 export function computeCart(s, { district, pickup = false } = {}) {
-  const { cart, products, coupon, coupons, settings, categories, orders } = s;
+  const { cart, products, coupon: c, settings, categories } = s;
   const lines = cart.flatMap((l) => {
     const product = products.find((p) => p.id === l.pid && p.status === "published");
     const variant = product?.variants.find((v) => v.id === l.vid);
     return variant ? [{ ...l, product, variant, price: variant.sale ?? variant.price }] : [];
   });
   const subtotal = lines.reduce((n, l) => n + l.price * l.qty, 0);
-  const c = coupons.find((x) => x.code === coupon);
   let discount = 0;
-  if (c && !couponProblem(c, { lines, orders, categories })) {
-    const base = couponBase(c, lines, categories);
-    discount = c.type === "percent" ? Math.round((base * c.value) / 100) : c.value;
-    if (c.maxDiscount) discount = Math.min(discount, c.maxDiscount);
-    discount = Math.min(discount, base);
+  if (c) {
+    const base = lines
+      .filter((l) => !c.categories?.length || c.categories.some((slug) => inside(categories, l.product, slug)))
+      .reduce((n, l) => n + l.price * l.qty, 0);
+    if (base && base >= (c.minOrder ?? 0)) {
+      discount = c.type === "percent" ? Math.round((base * c.value) / 100) : c.value;
+      if (c.maxDiscount) discount = Math.min(discount, c.maxDiscount);
+      discount = Math.min(discount, base);
+    }
   }
   const isBattery = (l) => inside(categories, l.product, "lithium-batteries");
   const hasBattery = lines.some(isBattery);
@@ -181,72 +123,107 @@ export function computeCart(s, { district, pickup = false } = {}) {
     delivery,
     pickup,
     batteryByPhone,
+    hasBattery,
+    onlyBattery: hasBattery && !hasParcel,
     advance: hasBattery && +settings.batteryAdvance > 0 ? Math.min(+settings.batteryAdvance, total) : 0,
     total,
   };
 }
 
 export const useCart = (options) => computeCart(useStore(), options);
+const cartLines = (s) => s.cart.map(({ pid, vid, qty }) => ({ pid, vid, qty }));
 
-// Store ------------------------------------------------------------------------
+// Store ------------------------------------------------------------------------------
+
+const signedOut = { token: null, me: null, myOrders: [], myRequests: [], access: null, orders: [], requests: [], movements: [], audit: [], media: [], coupons: [], staff: [], roles: [], customers: [], gateway: null, stateAt: null };
 
 export const useStore = create(
   persist(
     (set, get) => {
-      const entry = (s, action, target, detail = "") => {
-        const u = currentStaff(s);
-        return { id: uid(), at: now(), who: u?.name ?? "Customer", role: u?.role ?? "", action, target, detail };
+      /** Sends a change to the server and shows what changed. Answers { error } when it was not saved. */
+      const send = async (method, path, body) => {
+        const r = await api[method](path, body);
+        if (!r.error) set((s) => merge(s, r));
+        return r;
       };
-      /**
-       * Wraps every admin action: checks the permission first, then saves the change together with who made it.
-       * `run` returns { patch, audit: [action, target, detail] } or { error }.
-       */
-      const staff =
-        (permission, run) =>
-        (...args) => {
-          const s = get();
-          if (!can(s, permission)) return { error: "You do not have permission to do this" };
-          const r = run(s, ...args) ?? {};
-          if (r.error) return r;
-          const { patch, audit, ...rest } = r;
-          if (patch || audit) set({ ...patch, ...(audit ? { audit: [entry(s, ...audit), ...s.audit].slice(0, 500) } : {}) });
-          return rest;
-        };
-      const changeOrder = (s, no, patch) => s.orders.map((o) => (o.no === no ? { ...o, ...patch } : o));
-
-      /** Moves an order to a new status and brings its stock back when it is cancelled or returned. */
-      const moveOrder = (s, order, status, note, who) => {
-        const back = ["cancelled", "returned"].includes(status);
-        return {
-          orders: changeOrder(s, order.no, { status, history: [...order.history, { status, at: now(), note, who }] }),
-          ...(back && !order.demo
-            ? {
-                products: returnItems(s, order),
-                movements: [...moves(order.items, order.no, status === "returned" ? "Returned" : "Cancelled", 1, who), ...s.movements],
-              }
-            : {}),
-        };
+      const path = encodeURIComponent;
+      const keepOrder = (r) => {
+        if (!r.error)
+          set((s) => ({
+            myOrders: [r.order, ...s.myOrders.filter((o) => o.no !== r.order.no)],
+            orderKeys: r.token ? Object.fromEntries([[r.order.no, r.token], ...Object.entries(s.orderKeys).filter(([k]) => k !== r.order.no)].slice(0, 20)) : s.orderKeys,
+          }));
+        return r;
+      };
+      const session = async (r) => {
+        if (r.error) return r;
+        setToken(r.token);
+        set({ token: r.token, me: r.me, myOrders: r.myOrders, myRequests: r.myRequests, access: r.access });
+        if (r.me.role) await get().refresh();
+        return r;
       };
 
       return {
-        ...seed(),
+        // The website, filled by `load`
+        ready: false,
+        failed: false,
+        categories: [],
+        brands: [],
+        products: [],
+        faqs: [],
+        branches: [],
+        banners: [],
+        pages: [],
+        reviews: [],
+        settings: null,
+        home: null,
+        seo: {},
+        texts: {},
+        menus: {},
+        images: {},
+        about: null,
+        credits: [],
+        swatches: {},
+        practicePayment: false,
+        // The signed-in person, and what the admin panel shows to staff
+        ...signedOut,
+        // The visitor's own things, kept in this browser
         lang: "bn",
         theme: "light",
+        adminTheme: "light",
+        adminSlim: false, // the small icon menu
+        weak: false, // signed in with a password anyone could guess
         cart: [],
         coupon: null,
         compare: [],
         wishlist: [],
         recent: [],
         searches: [],
-        user: null,
-        profiles: {}, // mobile -> { name, email, addresses, consent }
         consent: null, // "yes" or "no" to analytics cookies
-        admin: null, // id of the signed-in staff member
-        adminTheme: "light", // the admin panel starts white, whatever the shop is set to
+        orderKeys: {}, // order number -> key that opens it without an account
+
+        load: async () => {
+          const { token } = get();
+          setToken(token);
+          const [site, mine] = await Promise.all([api.get("site"), token ? api.get("me") : null]);
+          if (site.error) return set({ failed: true });
+          const { token: still } = get(); // a refused token was already cleared
+          set({ ...site, ...(mine && !mine.error && still ? mine : {}), failed: false });
+          if (mine?.me?.role) await get().refresh();
+          set({ ready: true });
+        },
+        /** Fetches what changed since the last time. `all` starts over, so deleted records disappear too. */
+        refresh: async (all) => {
+          const { stateAt } = get();
+          const r = await api.get(`admin/state${stateAt && !all ? `?since=${encodeURIComponent(stateAt)}` : ""}`);
+          if (!r.error) set((s) => ({ ...merge(s, r), stateAt: r.at }));
+          return r;
+        },
 
         setLang: (lang) => set({ lang }),
         setTheme: (theme) => set({ theme }),
         setAdminTheme: (adminTheme) => set({ adminTheme }),
+        setAdminSlim: (adminSlim) => set({ adminSlim }),
         setConsent: (consent) => set({ consent }),
 
         // Cart ---------------------------------------------------------------
@@ -267,7 +244,14 @@ export const useStore = create(
           set((s) => ({ cart: s.cart.filter((l) => l.vid !== vid) }));
           track("remove_from_cart", { item_id: vid });
         },
-        setCoupon: (coupon) => set({ coupon }),
+        clearCart: () => set({ cart: [], coupon: null }),
+        /** Answers { error: "min", minOrder } and the like when the code cannot be used now. */
+        applyCoupon: async (code) => {
+          const r = await api.post("coupon", { code, cart: cartLines(get()) });
+          if (!r.error) set({ coupon: r.coupon });
+          return r;
+        },
+        removeCoupon: () => set({ coupon: null }),
 
         // Lists --------------------------------------------------------------
         toggleWish: (pid) =>
@@ -291,353 +275,153 @@ export const useStore = create(
         searched: (q) =>
           set((s) => ({ searches: q ? [q, ...s.searches.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, 6) : [] })),
 
-        // Orders -------------------------------------------------------------
-        /**
-         * Checks price, coupon and stock again at the moment of ordering, using the live catalogue.
-         * `key` belongs to one visit of the checkout, so a double click or a retry cannot make a second order.
-         */
-        placeOrder: ({ key, expected, customer, address, pickup, branch, payment, note }) => {
+        // Orders of the visitor ------------------------------------------------
+        /** `key` belongs to one visit of the checkout, so a double click or a retry cannot make a second order. */
+        placeOrder: async (order) => {
           const s = get();
-          const done = key && s.orders.find((o) => o.key === key);
-          if (done) return { order: done };
-          const { lines, count: _count, ...totals } = computeCart(s, { district: address?.district, pickup });
-          if (!lines.length) return { error: "empty" };
-          const short = lines.find((l) => l.variant.stock < l.qty);
-          if (short) return { error: "stock", name: short.product.name };
-          if (totals.total !== expected) return { error: "price", total: totals.total };
-
-          const from = {};
-          const products = mapVariants(s.products, (v) => {
-            const l = lines.find((x) => x.vid === v.id);
-            if (!l) return v;
-            const r = takeStock(v, l.qty, branch);
-            from[v.id] = r.from;
-            return r.variant;
-          });
-          const no = nextOrderNo(s.orders, s.settings.orderPrefix);
-          const order = {
-            no,
-            key,
-            createdAt: now(),
-            customer,
-            address: pickup ? null : address,
-            fulfilment: pickup ? "pickup" : "delivery",
-            note,
-            status: "pending",
-            // The provider's page is simulated. On the live site only the server may mark an online payment as paid.
-            payment: {
-              method: payment,
-              status: payment === "online" ? "paid" : "unpaid",
-              log: payment === "online" ? [{ at: now(), type: "received", amount: totals.total, method: "Online (simulated)", ref: `DEMO-${no}` }] : [],
-            },
-            branch: pickup ? branch : null,
-            source: attribution(),
-            totals,
-            items: lines.map((l) => ({
-              pid: l.product.id,
-              vid: l.variant.id,
-              sku: l.variant.sku,
-              name: l.product.name,
-              options: l.variant.options,
-              art: l.product.art,
-              category: l.product.category,
-              brand: l.product.brand,
-              price: l.price,
-              qty: l.qty,
-              from: from[l.vid],
-            })),
-            history: [{ status: "pending", at: now() }],
-          };
-          set({
-            orders: [order, ...s.orders],
-            cart: [],
-            coupon: null,
-            products,
-            movements: [...moves(order.items, no, "Order", -1, "Customer"), ...s.movements],
-          });
+          const r = await api.post("orders", { ...order, cart: cartLines(s), coupon: s.coupon?.code ?? null, source: attribution() });
+          if (r.error) {
+            // Something changed since the page was opened, so show the live prices, stock and coupon.
+            if (["stock", "price", "empty"].includes(r.code)) {
+              const site = await api.get("site");
+              if (!site.error) set(site);
+              if (s.coupon && (await get().applyCoupon(s.coupon.code)).error) set({ coupon: null });
+            }
+            return r;
+          }
+          keepOrder(r);
+          set({ cart: [], coupon: null });
           track("purchase", {
-            transaction_id: no,
-            value: totals.total,
+            transaction_id: r.order.no,
+            value: r.order.totals.total,
             currency: "BDT",
-            items: order.items.map((i) => ({ item_id: i.sku, quantity: i.qty, price: i.price })),
+            items: r.order.items.map((i) => ({ item_id: i.sku, quantity: i.qty, price: i.price })),
           });
-          return { order };
+          return r;
         },
+        fetchOrder: async (no) => keepOrder(await api.get(`orders/${path(no)}?token=${path(get().orderKeys[no] ?? "")}`)),
+        trackOrder: async (no, mobile) => keepOrder(await api.post("track", { no, mobile })),
+        /** Opens SSLCommerz. Answers { practice: true } while no real store is connected. */
+        payOrder: (no) => api.post(`orders/${path(no)}/pay`, { token: get().orderKeys[no] }),
+        practicePay: async (no) => keepOrder(await api.post(`orders/${path(no)}/practice`, { token: get().orderKeys[no] })),
         /** What a customer may do to their own order: cancel it before we confirm it, or ask to return it. */
-        customerOrder: (no, status, note) => {
-          const s = get();
-          const order = s.orders.find((o) => o.no === no);
-          const allowed =
-            (status === "cancelled" && order?.status === "pending") ||
-            (status === "return_requested" && ["delivered", "completed"].includes(order?.status));
-          if (!allowed || !note?.trim()) return false;
-          set(moveOrder(s, order, status, note.trim(), "Customer"));
-          return true;
-        },
+        customerOrder: async (no, status, note) => keepOrder(await api.post(`orders/${path(no)}/ask`, { token: get().orderKeys[no], status, note })),
 
-        setOrderStatus: (no, status, note = "") =>
-          staff(reasonNeeded.includes(status) ? "order.cancel" : "order.update_status", (s) => {
-            const order = s.orders.find((o) => o.no === no);
-            if (!order || !nextStatuses(order).includes(status)) return { error: "This order cannot move to that status" };
-            if (reasonNeeded.includes(status) && !note.trim()) return { error: "Write a reason first" };
-            return {
-              patch: moveOrder(s, order, status, note.trim(), currentStaff(s).name),
-              audit: ["order.update_status", no, `${order.status} → ${status}${note ? `. ${note}` : ""}`],
-            };
-          })(),
-        /** Moves the order's stock to the chosen branch, if that branch has enough. */
-        assignBranch: staff("order.update_status", (s, no, branch) => {
-          const order = s.orders.find((o) => o.no === no);
-          if (order.demo || !isOpen(order))
-            return { patch: { orders: changeOrder(s, no, { branch }) }, audit: ["order.assign_branch", no, branch] };
-          const missing = order.items.find((i) => {
-            const v = s.products.flatMap((p) => p.variants).find((x) => x.id === i.vid);
-            return v && (v.at[branch] ?? 0) + (i.from?.[branch] ?? 0) < i.qty;
-          });
-          if (missing) return { error: `That branch does not have enough ${missing.sku}` };
-          const items = order.items.map((i) => ({ ...i, from: { [branch]: i.qty } }));
-          const changed = order.items.filter((i) => (i.from?.[branch] ?? 0) !== i.qty);
-          const who = currentStaff(s).name;
-          return {
-            patch: {
-              orders: changeOrder(s, no, { branch, items }),
-              products: mapVariants(returnItems(s, order), (v) => {
-                const i = order.items.find((x) => x.vid === v.id);
-                return i ? withStock(v, { ...v.at, [branch]: v.at[branch] - i.qty }) : v;
-              }),
-              movements: [
-                ...moves(items.filter((i) => changed.some((c) => c.vid === i.vid)), no, "Order", -1, who),
-                ...moves(changed, no, "Moved to another branch, order", 1, who),
-                ...s.movements,
-              ],
-            },
-            audit: ["order.assign_branch", no, branch],
-          };
-        }),
-        /** Staff notes, the person in charge and the courier. */
-        patchOrder: staff("order.update_status", (s, no, patch) => ({
-          patch: { orders: changeOrder(s, no, patch) },
-          audit: ["order.update", no, Object.keys(patch).join(", ")],
-        })),
-        recordPayment: staff("order.update_status", (s, no, { amount, method, ref }) => {
-          const order = s.orders.find((o) => o.no === no);
-          const log = [{ at: now(), type: "received", amount, method, ref, who: currentStaff(s).name }, ...(order.payment.log ?? [])];
-          const { paid, refunded } = paidOf({ ...order, payment: { ...order.payment, log } });
-          if (!(amount > 0) || paid - refunded > order.totals.total) return { error: "Enter an amount up to what is still owed" };
-          const status = paid - refunded >= order.totals.total ? "paid" : "partial";
-          return {
-            patch: { orders: changeOrder(s, no, { payment: { ...order.payment, status, log } }) },
-            audit: ["payment.record", no, `${taka(amount)}, ${method}${ref ? `, ${ref}` : ""}`],
-          };
-        }),
-        refundOrder: staff("order.cancel", (s, no, { amount, reason, ref }) => {
-          const order = s.orders.find((o) => o.no === no);
-          const { paid, refunded } = paidOf(order);
-          if (!reason?.trim()) return { error: "Write a reason first" };
-          if (!(amount > 0) || amount > paid - refunded) return { error: `You can refund up to ${taka(paid - refunded)}` };
-          const log = [{ at: now(), type: "refund", amount, method: reason.trim(), ref, who: currentStaff(s).name }, ...(order.payment.log ?? [])];
-          const status = refunded + amount >= paid ? "refunded" : "partially_refunded";
-          return {
-            patch: { orders: changeOrder(s, no, { payment: { ...order.payment, status, log } }) },
-            audit: ["payment.refund", no, `${taka(amount)}. ${reason.trim()}`],
-          };
-        }),
-
-        // Requests -----------------------------------------------------------
-        addRequest: (kind, data) => {
-          const last = Math.max(1000, ...get().requests.map((r) => +r.id.split("-")[1] || 0));
-          const id = `${{ enquiry: "EN", emi: "EMI", warranty: "WR", claim: "CL" }[kind]}-${last + 1}`;
-          set((s) => ({
-            requests: [
-              { id, kind, status: kind === "enquiry" ? "new" : "submitted", createdAt: now(), source: attribution(), channel: "Website", ...data },
-              ...s.requests,
-            ],
-          }));
+        // Forms ----------------------------------------------------------------
+        addRequest: async (kind, { file, ...data }) => {
+          if (file?.blob) {
+            const up = await api.photo("photo", file.blob, file.name);
+            if (up.error) return up;
+            data.file = { name: file.name, src: up.src };
+          }
+          const r = await send("post", "requests", { kind, source: attribution(), ...data });
+          if (r.error) return r;
           track("generate_lead", { form_type: kind });
-          return id;
+          if (get().token) api.get("me").then((m) => m.error || set({ myRequests: m.myRequests }));
+          return r;
         },
-        patchRequest: (id, patch) => {
-          const r = get().requests.find((x) => x.id === id);
-          return staff(["warranty", "claim"].includes(r.kind) ? "warranty.manage" : "enquiry.manage", (s) => {
-            if (patch.status && ["approved", "rejected", "declined", "resolved"].includes(patch.status) && r.kind !== "enquiry" && !(patch.decision ?? r.decision)?.trim())
-              return { error: "Write the decision or reason first" };
-            return {
-              patch: { requests: s.requests.map((x) => (x.id === id ? { ...x, ...patch, updatedAt: now() } : x)) },
-              audit: [`${r.kind}.update`, id, patch.status ? `${r.status} → ${patch.status}` : Object.keys(patch).join(", ")],
-            };
-          })();
+        addReview: (review) => api.post("reviews", review),
+
+        // Account ----------------------------------------------------------------
+        signIn: async (login, password) => {
+          const r = await session(await api.post("login", { login, password }));
+          if (!r.error) set({ weak: password.length < 8 || /^(\d+|password.*)$/i.test(password) });
+          return r;
         },
-        addReview: (review) => set((s) => ({ reviews: [{ id: uid(), at: now(), status: "pending", ...review }, ...s.reviews] })),
-        setReview: staff("review.moderate", (s, id, status) => ({
-          patch: { reviews: s.reviews.map((r) => (r.id === id ? { ...r, status } : r)) },
-          audit: ["review.moderate", id, status],
-        })),
-
-        // Account ------------------------------------------------------------
-        signIn: (mobile, name) =>
-          set((s) => {
-            const old = s.profiles[mobile] ?? { name: "", email: "", addresses: [] };
-            return { user: mobile, profiles: { ...s.profiles, [mobile]: { ...old, name: name || old.name } } };
-          }),
-        signOut: () => set({ user: null }),
-        patchProfile: (patch) => set((s) => ({ profiles: { ...s.profiles, [s.user]: { ...s.profiles[s.user], ...patch } } })),
-
-        // Admin --------------------------------------------------------------
-        adminSignIn: (id) => {
-          const s = { ...get(), admin: id };
-          if (currentStaff(s)) set({ admin: id, audit: [entry(s, "admin.sign_in", currentStaff(s).name), ...s.audit].slice(0, 500) });
+        register: async (values) => session(await api.post("register", values)),
+        signOut: async () => {
+          await api.post("logout");
+          setToken(null);
+          set(signedOut);
+          const site = await api.get("site"); // drops the drafts that only staff may see
+          if (!site.error) set(site);
         },
-        adminSignOut: () => set({ admin: null }),
+        patchProfile: async (patch) => {
+          const r = await api.patch("me", patch);
+          if (!r.error) set({ me: r.me });
+          return r;
+        },
+        changePassword: async (old, password) => {
+          const r = await api.post("me/password", { old, password });
+          if (!r.error) set({ weak: false });
+          return r;
+        },
 
-        saveProduct: staff("product.update", (s, product) => {
-          const old = s.products.find((p) => p.id === product.id);
-          const main = s.branches[0].id;
-          const who = currentStaff(s).name;
-          const opening = [];
-          const variants = product.variants.map((v) => {
-            const before = old?.variants.find((x) => x.id === v.id);
-            // Stock of an existing option changes only on the Stock page, so every change is written down.
-            if (before) return { ...v, stock: before.stock, at: before.at };
-            if (v.stock > 0) opening.push({ id: uid(), at: now(), sku: v.sku, branch: main, delta: v.stock, reason: "Opening stock", who });
-            return { ...v, at: { [main]: v.stock } };
-          });
-          const prices = variants.flatMap((v) => {
-            const b = old?.variants.find((x) => x.id === v.id);
-            return b && (b.price !== v.price || b.sale !== v.sale) ? [`${v.sku}: ${taka(b.sale ?? b.price)} → ${taka(v.sale ?? v.price)}`] : [];
-          });
-          const oldSlugs = [...new Set([...(product.oldSlugs ?? []), ...(old && old.slug !== product.slug ? [old.slug] : [])])].filter((x) => x !== product.slug);
-          const next = { ...product, variants, oldSlugs, updatedAt: now() };
-          return {
-            patch: {
-              products: old ? s.products.map((p) => (p.id === next.id ? next : p)) : [next, ...s.products],
-              movements: [...opening, ...s.movements],
-            },
-            audit: [old ? "product.update" : "product.create", product.name.en, prices.join("; ")],
-          };
-        }),
-        setProductStatus: staff("product.update", (s, id, status) => ({
-          patch: { products: s.products.map((p) => (p.id === id ? { ...p, status, updatedAt: now() } : p)) },
-          audit: ["product.status", s.products.find((p) => p.id === id).name.en, status],
-        })),
-
-        adjustStock: staff("inventory.adjust", (s, vid, branch, delta, reason, note = "") => {
-          const v = s.products.flatMap((p) => p.variants).find((x) => x.id === vid);
-          if (!mayTouch(s, branch)) return { error: "This branch is not assigned to you" };
-          if (!delta || (v.at[branch] ?? 0) + delta < 0) return { error: "Stock cannot go below zero" };
-          return {
-            patch: {
-              products: mapVariants(s.products, (x) => (x.id === vid ? withStock(x, { ...x.at, [branch]: (x.at[branch] ?? 0) + delta }) : x)),
-              movements: [{ id: uid(), at: now(), sku: v.sku, branch, delta, reason: note ? `${reason}. ${note}` : reason, who: currentStaff(s).name }, ...s.movements],
-            },
-            audit: ["inventory.adjust", v.sku, `${delta > 0 ? "+" : ""}${delta} at ${branch}. ${reason}`],
-          };
-        }),
-        transferStock: staff("inventory.adjust", (s, vid, from, to, qty) => {
-          const v = s.products.flatMap((p) => p.variants).find((x) => x.id === vid);
-          if (!mayTouch(s, from)) return { error: "This branch is not assigned to you" };
-          if (from === to || !(qty > 0) || (v.at[from] ?? 0) < qty) return { error: "Choose two branches and a quantity the first one has" };
-          const line = { at: now(), sku: v.sku, who: currentStaff(s).name };
-          return {
-            patch: {
-              products: mapVariants(s.products, (x) =>
-                x.id === vid ? withStock(x, { ...x.at, [from]: x.at[from] - qty, [to]: (x.at[to] ?? 0) + qty }) : x,
-              ),
-              movements: [
-                { id: uid(), ...line, branch: from, delta: -qty, reason: "Transfer out" },
-                { id: uid(), ...line, branch: to, delta: qty, reason: "Transfer in" },
-                ...s.movements,
-              ],
-            },
-            audit: ["inventory.transfer", v.sku, `${qty} from ${from} to ${to}`],
-          };
-        }),
-
-        /** Adds or replaces one record in a simple list: categories, brands, coupons, branches, banners, pages, faqs or staff. */
-        saveIn: (list, item) =>
-          staff(listPermission[list], (s) => {
-            const old = s[list].find((x) => x.id === item.id);
-            if (list === "staff" && old?.role === "super" && (item.role !== "super" || !item.active) && s.staff.filter((u) => u.role === "super" && u.active).length < 2)
-              return { error: "Keep at least one active Super Admin" };
-            return {
-              patch: { [list]: old ? s[list].map((x) => (x.id === item.id ? item : x)) : [...s[list], item] },
-              audit: [`${list}.${old ? "update" : "create"}`, nameOf(item)],
-            };
-          })(),
-        removeFrom: (list, id) =>
-          staff(listPermission[list], (s) => {
-            const item = s[list].find((x) => x.id === id);
-            const problem = inUse(s, list, item);
-            if (problem) return { error: problem };
-            return { patch: { [list]: s[list].filter((x) => x.id !== id) }, audit: [`${list}.delete`, nameOf(item)] };
-          })(),
-        /** Swaps an item with its neighbour. `peers` are the ids shown together, in order. */
-        moveIn: (list, id, step, peers) =>
-          staff(listPermission[list], (s) => {
-            const i = peers.indexOf(id);
-            const j = i + step;
-            if (j < 0 || j >= peers.length) return {};
-            const order = [...peers];
-            [order[i], order[j]] = [order[j], order[i]];
-            return { patch: { [list]: s[list].map((x) => (order.includes(x.id) ? { ...x, order: order.indexOf(x.id) + 1 } : x)) } };
-          })(),
-        patchHome: staff("content.publish", (s, home) => ({ patch: { home }, audit: ["content.update", "Home page"] })),
-        saveSeo: staff("content.publish", (s, path, value) => ({ patch: { seo: { ...s.seo, [path]: value } }, audit: ["seo.update", path] })),
-        patchSettings: staff("settings.update", (s, patch) => {
-          const changed = Object.keys(patch).filter((k) => JSON.stringify(patch[k]) !== JSON.stringify(s.settings[k]));
-          return { patch: { settings: { ...s.settings, ...patch } }, audit: changed.length ? ["settings.update", changed.join(", ")] : undefined };
-        }),
-        clearDemo: staff("settings.update", (s) => ({ patch: withoutDemo(s) })),
-        addDemo: staff("settings.update", (s) => ({ patch: withDemo(s, seedProducts) })),
-        resetDemo: staff("settings.update", (s) => ({
-          patch: { ...seed(), cart: [], coupon: null, compare: [], wishlist: [], recent: [], searches: [], admin: s.admin },
-        })),
+        // Admin panel ----------------------------------------------------------------
+        setOrderStatus: (no, status, note = "") => send("post", `admin/orders/${path(no)}/status`, { status, note }),
+        assignBranch: (no, branch) => send("post", `admin/orders/${path(no)}/branch`, { branch }),
+        patchOrder: (no, patch) => send("patch", `admin/orders/${path(no)}`, patch),
+        recordPayment: (no, x) => send("post", `admin/orders/${path(no)}/payment`, x),
+        refundOrder: (no, x) => send("post", `admin/orders/${path(no)}/refund`, x),
+        patchRequest: (id, patch) => send("patch", `admin/requests/${path(id)}`, patch),
+        deleteRequest: (id) => send("del", `admin/requests/${path(id)}`),
+        setReview: (id, status) => send("post", `admin/reviews/${path(id)}`, { status }),
+        deleteReview: (id) => send("del", `admin/reviews/${path(id)}`),
+        saveProduct: (product) => send("post", "admin/products", { product }),
+        setProductStatus: (id, status) => send("post", `admin/products/${path(id)}/status`, { status }),
+        deleteProduct: (id) => send("del", `admin/products/${path(id)}`),
+        adjustStock: (vid, branch, delta, reason, note = "") => send("post", "admin/stock/adjust", { vid, branch, delta, reason, note }),
+        transferStock: (vid, from, to, qty) => send("post", "admin/stock/transfer", { vid, from, to, qty }),
+        /** Adds or replaces one record of a list: categories, brands, coupons, branches, banners, pages, faqs, staff or roles. */
+        saveIn: (list, item) => send("post", ["staff", "roles"].includes(list) ? `admin/${list}` : `admin/list/${list}`, { item }),
+        removeFrom: (list, id) => send("del", `${["staff", "roles"].includes(list) ? "admin" : "admin/list"}/${list}/${path(id)}`),
+        /** Saves the order of the ids shown together. */
+        sortIn: (list, ids) => send("post", `admin/sort/${list}`, { ids }),
+        /** Saves one part of the website: settings, home, seo, texts, menus, images, about, credits or swatches. */
+        saveSetting: (key, value) => send("post", `admin/setting/${key}`, { value }),
+        saveGateway: (x) => send("post", "admin/gateway", x),
+        /** Makes the picked photo web-sized and saves it in the photo library. Answers { src }. */
+        uploadPhoto: async (file, max = 1600) => {
+          let blob;
+          try {
+            blob = await readPhoto(file, max);
+          } catch {
+            return { error: "That file is not a photo we can read. Use JPG, PNG or WebP." };
+          }
+          return send("post", "admin/media", api.form(blob, file.name));
+        },
+        deletePhoto: (id) => send("del", `admin/media/${path(id)}`),
+        patchCustomer: async (id, patch) => {
+          const r = await send("post", `admin/customers/${path(id)}`, patch);
+          if (!r.error && "active" in patch) set((s) => ({ customers: s.customers.map((c) => (c.id === id ? { ...c, active: patch.active } : c)) }));
+          return r;
+        },
       };
     },
-    { name: "mypower-demo", version: 4, storage: createJSONStorage(() => safeStorage), migrate: (state, version) => migrate(state, version, seed) },
+    {
+      name: "mypower",
+      version: 1,
+      storage: createJSONStorage(() => safeStorage),
+      partialize: ({ lang, theme, adminTheme, adminSlim, weak, cart, coupon, compare, wishlist, recent, searches, consent, orderKeys, token }) => ({
+        lang,
+        theme,
+        adminTheme,
+        adminSlim,
+        weak,
+        cart,
+        coupon,
+        compare,
+        wishlist,
+        recent,
+        searches,
+        consent,
+        orderKeys,
+        token,
+      }),
+    },
   ),
 );
 
-/** A branch manager may only touch the branches assigned to them. Everyone else with the permission may touch all. */
-export const mayTouch = (s, branch) => {
-  const u = currentStaff(s);
-  return u?.role !== "inventory" || u.branches.includes(branch);
-};
+whenSignedOut(() => {
+  setToken(null);
+  useStore.setState(signedOut);
+});
 
-export function paidOf(order) {
-  const sum = (type) => (order.payment.log ?? []).filter((x) => x.type === type).reduce((n, x) => n + x.amount, 0);
-  // Older orders have a status but no payment lines.
-  const paid = order.payment.log?.length ? sum("received") : order.payment.status === "paid" ? order.totals.total : 0;
-  return { paid, refunded: sum("refund") };
-}
-
-const listPermission = {
-  categories: "product.update",
-  brands: "product.update",
-  coupons: "promo.update",
-  branches: "branch.update",
-  banners: "content.publish",
-  pages: "content.publish",
-  faqs: "content.publish",
-  staff: "user.manage",
-};
-const nameOf = (x) => x.name?.en ?? x.title?.en ?? x.q?.en ?? x.code ?? x.name ?? x.id;
-
-/** Records that other records point to cannot be deleted. Switch them off instead. */
-function inUse(s, list, item) {
-  const n = {
-    categories: () => s.products.filter((p) => p.category === item.slug || p.extra?.includes(item.slug)).length + s.categories.filter((c) => c.parent === item.slug).length,
-    brands: () => s.products.filter((p) => p.brand === item.slug).length,
-    branches: () => s.products.flatMap((p) => p.variants).filter((v) => v.at[item.id] > 0).length + s.orders.filter((o) => o.branch === item.id).length,
-  }[list]?.();
-  if (n) return `In use by ${n} ${n === 1 ? "record" : "records"}. Move them first, or switch it off.`;
-  if (list === "branches" && s.branches.length === 1) return "Keep at least one branch";
-  if (list === "staff" && item.id === s.admin) return "You cannot delete the account you are using";
-  if (list === "staff" && item.role === "super" && s.staff.filter((u) => u.role === "super" && u.active).length < 2) return "Keep at least one active Super Admin";
-  return null;
-}
-
-// Two open tabs show the same shop: a change in one is read by the other.
+// Two open tabs share the cart and the sign-in.
 if (typeof window !== "undefined")
-  window.addEventListener("storage", (e) => {
-    if (e.key === "mypower-demo" && e.newValue) useStore.persist.rehydrate();
+  window.addEventListener("storage", async (e) => {
+    if (e.key !== "mypower" || !e.newValue) return;
+    const before = useStore.getState().token;
+    await useStore.persist.rehydrate();
+    if (useStore.getState().token !== before) window.location.reload();
   });

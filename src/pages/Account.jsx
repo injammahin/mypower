@@ -1,11 +1,11 @@
 import { Icon } from "@/components/ui/icon";
 import { MapPinIcon, PencilIcon, PlusIcon, LogOutIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
-import { Link, Navigate, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { AddressFields, blankAddress, checkAddress } from "./Checkout";
 import { OrderBody } from "./Order";
-import { useForm, useRules } from "@/components/site/EnquiryForm";
+import { useForm, useRules, useServerError } from "@/components/site/EnquiryForm";
 import { PageHead } from "@/components/site/PageHead";
 import { ProductGrid } from "@/components/site/ProductCard";
 import { Button } from "@/components/ui/button";
@@ -19,99 +19,110 @@ import { useSeo, useT } from "@/lib/i18n";
 import { formatDate, normalizeMobile, taka, uid } from "@/lib/utils";
 import { useStore } from "@/store";
 
-/** Demo one-time code. The real site sends it by SMS and checks it on the server. */
-export function OtpForm({ mobile, onDone, onBack }) {
-  const { t } = useT();
-  const [code] = useState(() => String(Math.floor(100000 + Math.random() * 900000)));
-  const [value, setValue] = useState("");
-  const [error, setError] = useState("");
-  return (
-    <form
-      className="grid gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
-        value.trim() === code ? onDone() : setError(t("That code does not match. Type it again.", "কোডটি মেলেনি। আবার লিখুন।"));
-      }}
-    >
-      <p>{t(`Enter the 6-digit code for ${mobile}.`, `${mobile} নম্বরের ৬ সংখ্যার কোডটি দিন।`)}</p>
-      <p className="rounded-lg border bg-muted px-4 py-3 text-foreground">
-        {t("Demo mode sends no SMS. Your code is", "ডেমোতে SMS যায় না। আপনার কোড")}{" "}
-        <strong className="text-lg tabular-nums tracking-widest">{code}</strong>
-      </p>
-      <Field label={t("Code", "কোড")} error={error}>
-        <Input
-          autoFocus
-          inputMode="numeric"
-          autoComplete="one-time-code"
-          maxLength={6}
-          value={value}
-          onChange={(e) => {
-            setValue(e.target.value);
-            setError("");
-          }}
-          className="text-center text-2xl font-medium tracking-[0.4em]"
-        />
-      </Field>
-      <div className="flex gap-3">
-        <Button type="submit" variant="default" className="grow">
-          {t("Confirm code", "কোড নিশ্চিত করুন")}
-        </Button>
-        <Button variant="ghost" onClick={onBack}>
-          {t("Back", "ফিরে যান")}
-        </Button>
-      </div>
-    </form>
-  );
-}
+const PasswordInput = (props) => <Input type="password" minLength={6} {...props} />;
 
+/** One door for everybody. Customers go to their account; people with a role go to the admin panel. */
 export function Login() {
   const { t } = useT();
   const r = useRules();
+  const tell = useServerError();
   const navigate = useNavigate();
-  const { user, signIn } = useStore();
-  const [sent, setSent] = useState(false);
+  const { state } = useLocation();
+  const { me, signIn, register } = useStore();
+  const [tab, setTab] = useState("in");
   useSeo(t("Sign in", "সাইন ইন"), undefined, { noindex: true });
+  const enter = (res, form) => {
+    if (res.error) return form.setErrors({ [res.code === "mobile" || res.code === "taken" ? "mobile" : res.code === "email" ? "email" : "password"]: tell(res) });
+    navigate(res.me.role ? (state?.from ?? "/admin") : "/account", { replace: true });
+  };
+  const password = (v) => (v.length >= 6 ? null : t("Use at least 6 characters", "কমপক্ষে ৬ অক্ষর দিন"));
   const f = useForm(
-    { name: "", mobile: "" },
-    (v) => ({ mobile: r.mobile(v.mobile) }),
-    () => setSent(true),
+    { login: "", password: "" },
+    (v) => ({ login: r.required(v.login), password: r.required(v.password) }),
+    async (v) => enter(await signIn(v.login.trim(), v.password), f),
   );
-  if (user) return <Navigate to="/account" replace />;
-  const mobile = normalizeMobile(f.values.mobile);
+  const n = useForm(
+    { name: "", mobile: "", email: "", password: "" },
+    (v) => ({ name: r.required(v.name), mobile: r.mobile(v.mobile), email: r.email(v.email), password: password(v.password) }),
+    async (v) => enter(await register({ ...v, mobile: normalizeMobile(v.mobile) }), n),
+  );
+  if (me && !f.busy && !n.busy) return <Navigate to={me.role ? "/admin" : "/account"} replace />;
   return (
     <>
-      <PageHead
-        title={t("Sign in or register", "সাইন ইন বা রেজিস্টার")}
-        intro={t(
-          "Your mobile number is your account. No password to remember.",
-          "আপনার মোবাইল নম্বরই আপনার অ্যাকাউন্ট। পাসওয়ার্ড মনে রাখতে হবে না।",
-        )}
-      />
-      <div className="wrap max-w-md! pt-10">
-        {sent ? (
-          <OtpForm
-            mobile={mobile}
-            onBack={() => setSent(false)}
-            onDone={() => {
-              signIn(mobile, f.values.name.trim());
-              navigate("/account");
-            }}
-          />
-        ) : (
-          <form noValidate onSubmit={f.submit} className="grid gap-4">
-            <Field label={t("Mobile number", "মোবাইল নম্বর")} error={f.errors.mobile}>
-              <Input type="tel" autoComplete="tel" placeholder="01XXXXXXXXX" {...f.bind("mobile")} />
-            </Field>
-            <Field label={t("Name (new customers)", "নাম (নতুন গ্রাহক)")}>
-              <Input autoComplete="name" {...f.bind("name")} />
-            </Field>
-            <Button type="submit" size="lg">
-              {t("Send code", "কোড পাঠান")}
-            </Button>
-          </form>
-        )}
+      <PageHead title={t("Sign in or register", "সাইন ইন বা রেজিস্টার")} intro={t("One account for your orders, addresses and warranty.", "অর্ডার, ঠিকানা ও ওয়ারেন্টি সব এক অ্যাকাউন্টে।")} />
+      <div className="wrap max-w-md! pt-8">
+        <Tabs value={tab} onValueChange={setTab}>
+          <TabsList>
+            <TabsTrigger value="in">{t("Sign in", "সাইন ইন")}</TabsTrigger>
+            <TabsTrigger value="new">{t("New account", "নতুন অ্যাকাউন্ট")}</TabsTrigger>
+          </TabsList>
+          <TabsContent value="in">
+            <form noValidate onSubmit={f.submit} className="grid gap-4">
+              <Field label={t("Mobile number or email", "মোবাইল নম্বর বা ইমেইল")} error={f.errors.login}>
+                <Input autoComplete="username" {...f.bind("login")} />
+              </Field>
+              <Field label={t("Password", "পাসওয়ার্ড")} error={f.errors.password}>
+                <PasswordInput autoComplete="current-password" {...f.bind("password")} />
+              </Field>
+              <Button type="submit" size="lg" disabled={f.busy}>
+                {f.busy ? t("Please wait…", "অপেক্ষা করুন…") : t("Sign in", "সাইন ইন")}
+              </Button>
+              <p className="text-sm text-muted-foreground">{t("Forgot your password? Call us and we will set a new one.", "পাসওয়ার্ড ভুলে গেছেন? কল করুন, আমরা নতুন পাসওয়ার্ড দেব।")}</p>
+            </form>
+          </TabsContent>
+          <TabsContent value="new">
+            <form noValidate onSubmit={n.submit} className="grid gap-4">
+              <Field label={t("Name", "নাম")} error={n.errors.name}>
+                <Input autoComplete="name" {...n.bind("name")} />
+              </Field>
+              <Field label={t("Mobile number", "মোবাইল নম্বর")} error={n.errors.mobile}>
+                <Input type="tel" autoComplete="tel" placeholder="01XXXXXXXXX" {...n.bind("mobile")} />
+              </Field>
+              <Field label={t("Email (optional)", "ইমেইল (ঐচ্ছিক)")} error={n.errors.email}>
+                <Input type="email" autoComplete="email" {...n.bind("email")} />
+              </Field>
+              <Field label={t("Password", "পাসওয়ার্ড")} error={n.errors.password}>
+                <PasswordInput autoComplete="new-password" {...n.bind("password")} />
+              </Field>
+              <Button type="submit" size="lg" disabled={n.busy}>
+                {n.busy ? t("Please wait…", "অপেক্ষা করুন…") : t("Create account", "অ্যাকাউন্ট খুলুন")}
+              </Button>
+            </form>
+          </TabsContent>
+        </Tabs>
       </div>
     </>
+  );
+}
+
+/** A new password for the person who is signed in. The admin panel uses it too. */
+export function PasswordForm() {
+  const { t } = useT();
+  const r = useRules();
+  const tell = useServerError();
+  const changePassword = useStore((s) => s.changePassword);
+  const f = useForm(
+    { old: "", password: "" },
+    (v) => ({ old: r.required(v.old), password: v.password.length >= 6 ? null : t("Use at least 6 characters", "কমপক্ষে ৬ অক্ষর দিন") }),
+    async (v) => {
+      const res = await changePassword(v.old, v.password);
+      if (res.error) return f.setErrors({ old: tell(res) });
+      f.setValues({ old: "", password: "" });
+      toast.success(t("Password changed", "পাসওয়ার্ড বদলেছে"));
+    },
+  );
+  return (
+    <form noValidate onSubmit={f.submit} className="grid max-w-md gap-4">
+      <Field label={t("Current password", "বর্তমান পাসওয়ার্ড")} error={f.errors.old}>
+        <PasswordInput autoComplete="current-password" {...f.bind("old")} />
+      </Field>
+      <Field label={t("New password", "নতুন পাসওয়ার্ড")} error={f.errors.password}>
+        <PasswordInput autoComplete="new-password" {...f.bind("password")} />
+      </Field>
+      <Button type="submit" variant="outline" className="justify-self-start" disabled={f.busy}>
+        {t("Change password", "পাসওয়ার্ড বদলান")}
+      </Button>
+    </form>
   );
 }
 
@@ -119,15 +130,17 @@ export function Login() {
 function AddressDialog({ address, onClose }) {
   const { t } = useT();
   const r = useRules();
-  const { user, profiles, patchProfile } = useStore();
-  const list = profiles[user].addresses;
+  const tell = useServerError();
+  const { me, patchProfile } = useStore();
+  const list = me.addresses;
   const f = useForm(
     { ...blankAddress, label: "", ...address },
     (v) => ({ label: r.required(v.label), ...checkAddress(v, r) }),
-    (v) => {
-      patchProfile({
+    async (v) => {
+      const res = await patchProfile({
         addresses: v.id ? list.map((a) => (a.id === v.id ? v : a)) : [...list, { ...v, id: uid(), isDefault: !list.length }],
       });
+      if (res.error) return void toast.error(tell(res));
       onClose();
       toast.success(t("Address saved", "ঠিকানা সেভ হয়েছে"));
     },
@@ -144,7 +157,7 @@ function AddressDialog({ address, onClose }) {
             <Input {...f.bind("label")} />
           </Field>
           <AddressFields form={f} />
-          <Button type="submit" className="sm:col-span-2">
+          <Button type="submit" className="sm:col-span-2" disabled={f.busy}>
             {t("Save address", "ঠিকানা সেভ করুন")}
           </Button>
         </form>
@@ -156,22 +169,22 @@ function AddressDialog({ address, onClose }) {
 export function Account() {
   const { t, pick, lang } = useT();
   const r = useRules();
-  const { user, profiles, orders, requests, signOut, patchProfile } = useStore();
+  const tell = useServerError();
+  const { me: profile, myOrders: mine, myRequests, signOut, patchProfile } = useStore();
   const [open, setOpen] = useState(null);
   const [editing, setEditing] = useState(null);
-  const profile = profiles[user];
   useSeo(t("My account", "আমার অ্যাকাউন্ট"), undefined, { noindex: true });
   const f = useForm(
     { name: profile?.name ?? "", email: profile?.email ?? "", consent: !!profile?.consent },
     (v) => ({ name: r.required(v.name), email: r.email(v.email) }),
-    (v) => {
-      patchProfile(v);
+    async (v) => {
+      const res = await patchProfile(v);
+      if (res.error) return void toast.error(tell(res));
       toast.success(t("Profile saved", "প্রোফাইল সেভ হয়েছে"));
     },
   );
   if (!profile) return <Navigate to="/login" replace />;
-  const mine = orders.filter((o) => o.customer.mobile === user && !o.demo);
-  const asked = requests.filter((x) => x.mobile === user && x.kind !== "enquiry");
+  const asked = myRequests.filter((x) => x.kind !== "enquiry");
   const kinds = {
     emi: t("EMI request", "EMI অনুরোধ"),
     warranty: t("Warranty registration", "ওয়ারেন্টি রেজিস্ট্রেশন"),
@@ -182,8 +195,8 @@ export function Account() {
   return (
     <>
       <PageHead
-        title={profile.name ? t(`Hello, ${profile.name}`, `স্বাগতম, ${profile.name}`) : t("My account", "আমার অ্যাকাউন্ট")}
-        intro={user}
+        title={profile.name ? t("Hello, {0}", "স্বাগতম, {0}", profile.name) : t("My account", "আমার অ্যাকাউন্ট")}
+        intro={profile.mobile || profile.email}
       />
       <div className="wrap pt-8">
         <Tabs defaultValue="orders">
@@ -217,7 +230,7 @@ export function Account() {
               ))
             ) : (
               <p className="py-6 text-muted-foreground">
-                {t("No orders with this number yet.", "এই নম্বরে এখনও কোনো অর্ডার নেই।")}{" "}
+                {t("No orders yet.", "এখনও কোনো অর্ডার নেই।")}{" "}
                 <Link to="/shop" className="font-medium text-primary underline">
                   {t("Start shopping", "কেনাকাটা শুরু করুন")}
                 </Link>
@@ -325,6 +338,8 @@ export function Account() {
                 </Button>
               </div>
             </form>
+            <h2 className="mb-4 mt-10 text-xl">{t("Change password", "পাসওয়ার্ড বদলান")}</h2>
+            <PasswordForm />
           </TabsContent>
         </Tabs>
       </div>

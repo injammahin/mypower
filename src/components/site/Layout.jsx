@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, SheetContent } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuPlainItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { loadTrackers } from "@/lib/analytics";
-import { useT } from "@/lib/i18n";
+import { useSiteName, useT } from "@/lib/i18n";
 import { cn, track } from "@/lib/utils";
 import { useStore } from "@/store";
 import { useCatalog } from "@/store/catalog";
@@ -54,16 +54,19 @@ function LangSwitch() {
   );
 }
 
-function useNav() {
-  const { t } = useT();
-  return [
-    ["/offers", t("Offers", "অফার")],
-    ["/brands", t("Brands", "ব্র্যান্ড")],
-    ["/emi", t("EMI", "কিস্তি")],
-    ["/support", t("Support", "সাপোর্ট")],
-    ["/branches", t("Branches", "শাখা")],
-  ];
+/** The links of Admin > Menus: "header", "shop", "help" or "company", as [address, label]. */
+function useMenu(name) {
+  const { pick } = useT();
+  return (useStore((s) => s.menus[name]) ?? []).map((x) => [x.to, pick(x.label)]);
 }
+
+/** A link inside the site, or a new tab for a full web address. */
+const Go = ({ to, as: Tag = Link, className, ...props }) =>
+  /^https?:/.test(to) ? (
+    <a href={to} target="_blank" rel="noreferrer" className={typeof className === "function" ? className({}) : className} {...props} />
+  ) : (
+    <Tag to={to} className={className} {...props} />
+  );
 
 /** Every active category with its picture and its child categories. */
 function CategoryMenu() {
@@ -114,10 +117,11 @@ function CategoryMenu() {
 
 function Header({ openCart, openSearch }) {
   const { t, pick } = useT();
-  const nav = useNav();
+  const nav = useMenu("header");
+  const siteName = useSiteName();
   const { top, children } = useCatalog();
   const [menu, setMenu] = useState(false);
-  const { cart, compare, wishlist, settings, theme, setTheme, user } = useStore();
+  const { cart, compare, wishlist, settings, theme, setTheme, me } = useStore();
   const count = cart.reduce((n, l) => n + l.qty, 0);
   const { pathname } = useLocation();
   useEffect(() => setMenu(false), [pathname]);
@@ -151,19 +155,20 @@ function Header({ openCart, openSearch }) {
           <Button variant="ghost" size="icon" className="-ml-2 xl:hidden" aria-label={t("Open menu", "মেনু খুলুন")} onClick={() => setMenu(true)}>
             <Icon icon={MenuIcon} className="text-xl" />
           </Button>
-          <Link to="/" aria-label="MyPower Technology" className="mr-auto xl:mr-6">
+          <Link to="/" aria-label={siteName} className="mr-auto xl:mr-6">
             <Logo />
           </Link>
           <nav className="mr-auto hidden items-center xl:flex" aria-label={t("Main", "প্রধান")}>
             <CategoryMenu />
             {nav.map(([to, label]) => (
-              <NavLink
+              <Go
+                as={NavLink}
                 key={to}
                 to={to}
                 className={({ isActive }) => cn("px-3 py-2 text-sm text-white/80 transition-colors hover:text-white", isActive && "text-white underline decoration-teal underline-offset-8")}
               >
                 {label}
-              </NavLink>
+              </Go>
             ))}
           </nav>
           <button
@@ -196,11 +201,11 @@ function Header({ openCart, openSearch }) {
             </Link>
           </Button>
           <Button asChild variant="ghost" size="icon">
-            <Link to={user ? "/account" : "/login"} aria-label={t("Account", "অ্যাকাউন্ট")}>
+            <Link to={me ? (me.role ? "/admin" : "/account") : "/login"} aria-label={t("Account", "অ্যাকাউন্ট")}>
               <Icon icon={UserIcon} className="text-lg" />
             </Link>
           </Button>
-          <Button variant="ghost" size="icon" className="relative -mr-2" aria-label={t(`Cart, ${count} items`, `কার্ট, ${count}টি পণ্য`)} onClick={openCart}>
+          <Button variant="ghost" size="icon" className="relative -mr-2" aria-label={t("Cart, {0} items", "কার্ট, {0}টি পণ্য", count)} onClick={openCart}>
             <Icon icon={ShoppingBagIcon} className="text-lg" />
             <Count n={count} />
           </Button>
@@ -236,9 +241,9 @@ function Header({ openCart, openSearch }) {
                   ["/wishlist", t("Wishlist", "উইশলিস্ট")],
                   ["/contact", t("Contact", "যোগাযোগ")],
                 ].map(([to, label]) => (
-                  <Link key={to} to={to} className="block px-3 py-2 hover:bg-muted">
+                  <Go key={to} to={to} className="block px-3 py-2 hover:bg-muted">
                     {label}
-                  </Link>
+                  </Go>
                 ))}
               </div>
             </nav>
@@ -298,7 +303,15 @@ function Consent() {
 function Footer() {
   const { t, pick } = useT();
   const { settings, pages } = useStore();
+  const siteName = useSiteName();
   const { top } = useCatalog();
+  const [shop, help, company] = [useMenu("shop"), useMenu("help"), useMenu("company")];
+  const links = (list) =>
+    list.map(([to, label]) => (
+      <Go key={to} className={link} to={to}>
+        {label}
+      </Go>
+    ));
   const social = Object.entries(settings.social).filter(([, url]) => /^https:\/\//.test(url));
   const link = "block py-1.5 text-sm text-foreground/90 transition-colors hover:text-teal";
   return (
@@ -344,37 +357,15 @@ function Footer() {
               {pick(c.name)}
             </Link>
           ))}
-          <Link className={link} to="/offers">
-            {t("Offers", "অফার")}
-          </Link>
-          <Link className={link} to="/brands">
-            {t("Brands", "ব্র্যান্ড")}
-          </Link>
+          {links(shop)}
         </nav>
         <nav aria-label={t("Help", "সহায়তা")}>
           <h2 className="mb-4 text-sm text-muted-foreground">{t("Help", "সহায়তা")}</h2>
-          {[
-            ["/track", "Track order", "অর্ডার ট্র্যাক"],
-            ["/support", "Warranty & support", "ওয়ারেন্টি ও সাপোর্ট"],
-            ["/emi", "EMI", "কিস্তি"],
-            ["/faq", "FAQs", "সাধারণ প্রশ্ন"],
-            ["/contact", "Contact", "যোগাযোগ"],
-          ].map(([to, en, bn]) => (
-            <Link key={to} className={link} to={to}>
-              {t(en, bn)}
-            </Link>
-          ))}
+          {links(help)}
         </nav>
         <nav aria-label={t("Company", "প্রতিষ্ঠান")}>
           <h2 className="mb-4 text-sm text-muted-foreground">{t("Company", "প্রতিষ্ঠান")}</h2>
-          {[
-            ["/about", "About MyPower", "আমাদের কথা"],
-            ["/branches", "Branches", "শাখা"],
-          ].map(([to, en, bn]) => (
-            <Link key={to} className={link} to={to}>
-              {t(en, bn)}
-            </Link>
-          ))}
+          {links(company)}
           {pages
             .filter((p) => p.status !== "hidden")
             .map((p) => (
@@ -386,12 +377,9 @@ function Footer() {
       </div>
       <div className="border-t">
         <div className="wrap flex flex-wrap items-center justify-between gap-3 py-5 pb-24 text-sm text-muted-foreground sm:pb-5">
-          <span>© {new Date().getFullYear()} MyPower Technology</span>
+          <span>© {new Date().getFullYear()} {siteName}</span>
           <Link to="/credits" className="ml-auto hover:text-foreground">
             {t("Photo credits", "ছবির কৃতজ্ঞতা")}
-          </Link>
-          <Link to="/admin" className="hover:text-foreground">
-            {t("Admin demo", "অ্যাডমিন ডেমো")}
           </Link>
         </div>
       </div>
@@ -405,7 +393,7 @@ export function Layout() {
   const navigate = useNavigate();
   const [cartOpen, setCartOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const phone = useStore((s) => s.settings.phone);
+  const { phone, assistant, whatsapp } = useStore((s) => s.settings);
 
   useEffect(() => {
     const open = () => setCartOpen(true);
@@ -450,8 +438,8 @@ export function Layout() {
       {!pathname.startsWith("/checkout") && (
         <div className="no-print fixed bottom-4 right-4 z-40 grid gap-3 sm:bottom-6 sm:right-6">
           {/* Product pages have a buy bar along the bottom, so the button sits above it. */}
-          <Assistant raised={pathname.startsWith("/product")} />
-          {!/^\/(checkout|product|compare)/.test(pathname) && (
+          {assistant !== false && <Assistant raised={pathname.startsWith("/product")} />}
+          {whatsapp !== false && !/^\/(checkout|product|compare)/.test(pathname) && (
             <a
               href={waLink(phone)}
               target="_blank"

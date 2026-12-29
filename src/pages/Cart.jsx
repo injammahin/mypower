@@ -8,7 +8,8 @@ import { Button } from "@/components/ui/button";
 import { Field, Input } from "@/components/ui/form";
 import { useSeo, useT } from "@/lib/i18n";
 import { taka } from "@/lib/utils";
-import { couponProblem, useCart, useStore } from "@/store";
+import { useServerError } from "@/components/site/EnquiryForm";
+import { useCart, useStore } from "@/store";
 
 export function Totals({ cart }) {
   const { t } = useT();
@@ -23,13 +24,13 @@ export function Totals({ cart }) {
       <Row label={t("Subtotal", "মোট")}>{taka(cart.subtotal)}</Row>
       {cart.discount > 0 && (
         <Row
-          label={t(`Discount${cart.coupon ? ` (${cart.coupon})` : ""}`, `ছাড়${cart.coupon ? ` (${cart.coupon})` : ""}`)}
+          label={t("Discount{0}", "ছাড়{0}", cart.coupon ? ` (${cart.coupon})` : "")}
           className="text-success"
         >
           −{taka(cart.discount)}
         </Row>
       )}
-      {cart.vat > 0 && <Row label={t(`VAT (${cart.vatRate}%)`, `ভ্যাট (${cart.vatRate}%)`)}>{taka(cart.vat)}</Row>}
+      {cart.vat > 0 && <Row label={t("VAT ({0}%)", "ভ্যাট ({0}%)", cart.vatRate)}>{taka(cart.vat)}</Row>}
       <Row label={cart.pickup ? t("Pickup", "সংগ্রহ") : t("Delivery", "ডেলিভারি")}>
         {cart.pickup ? (
           t("From the branch", "শাখা থেকে")
@@ -66,39 +67,38 @@ export function Totals({ cart }) {
 
 export function CouponBox() {
   const { t } = useT();
-  const { coupons, coupon, setCoupon, orders, categories } = useStore();
+  const { coupon, applyCoupon, removeCoupon } = useStore();
+  const tell = useServerError();
   const cart = useCart();
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
-  const apply = (e) => {
+  const apply = async (e) => {
     e.preventDefault();
-    const c = coupons.find((x) => x.code === code.trim().toUpperCase());
-    const problem = couponProblem(c, { lines: cart.lines, orders, categories });
-    if (problem)
+    const res = await applyCoupon(code.trim().toUpperCase());
+    if (res.error)
       return setError(
         {
           inactive: t("This code is not active", "এই কোডটি চালু নেই"),
           early: t("This code starts later", "এই কোডটি এখনও শুরু হয়নি"),
           used: t("This code has been used up", "এই কোডের সব ব্যবহার শেষ"),
           category: t("This code does not cover the products in your cart", "আপনার কার্টের পণ্যে এই কোড চলবে না"),
-          min: t(`This code needs an order of ${taka(c?.minOrder)} or more`, `এই কোডের জন্য কমপক্ষে ${taka(c?.minOrder)} এর অর্ডার লাগবে`),
-        }[problem],
+          min: t("This code needs an order of {0} or more", "এই কোডের জন্য কমপক্ষে {0} এর অর্ডার লাগবে", taka(res.minOrder ?? 0)),
+        }[res.error] ?? tell(res),
       );
     setError("");
     setCode("");
-    setCoupon(c.code);
   };
   if (coupon && cart.coupon)
     return (
       <p className="flex items-center gap-2 rounded-lg bg-success/12 px-4 py-2 font-medium text-success">
         <Icon icon={TagIcon} />
-        {coupon}
+        {coupon.code}
         <Button
           variant="ghost"
           size="icon"
           className="ml-auto size-8"
           aria-label={t("Remove coupon", "কুপন বাদ দিন")}
-          onClick={() => setCoupon(null)}
+          onClick={removeCoupon}
         >
           <Icon icon={XIcon} />
         </Button>
@@ -113,7 +113,6 @@ export function CouponBox() {
             setCode(e.target.value);
             setError("");
           }}
-          placeholder="WELCOME5"
           className="uppercase"
         />
       </Field>

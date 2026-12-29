@@ -1,4 +1,5 @@
 import { cn } from "@/lib/utils";
+import { useStore } from "@/store";
 
 export const LogoMark = ({ className }) => (
   <svg viewBox="0 0 64 64" className={cn("size-11", className)} aria-hidden="true">
@@ -8,8 +9,11 @@ export const LogoMark = ({ className }) => (
   </svg>
 );
 
-/** Redrawn from the leaflet artwork. Replace with the original SVG/AI file when the client supplies it. */
-export const Logo = ({ className, sub = true }) => (
+/** The logo from Admin > Photos, or the drawn one until someone uploads a file. */
+export function Logo({ className, sub = true }) {
+  const own = useStore((s) => s.images.logo);
+  if (own) return <img src={own} alt="" className={cn("h-11 w-auto max-w-48 object-contain", className)} />;
+  return (
   <span className={cn("flex items-center gap-2 sm:gap-2.5", className)}>
     <LogoMark />
     <span className="grid font-logo leading-none">
@@ -23,4 +27,5 @@ export const Logo = ({ className, sub = true }) => (
       )}
     </span>
   </span>
-);
+  );
+}

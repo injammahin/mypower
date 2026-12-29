@@ -3,7 +3,6 @@ import { ShoppingBagIcon, MinusIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Button } from "@/components/ui/button";
 import { Dialog, SheetContent } from "@/components/ui/dialog";
-import { swatches } from "@/data/catalogue";
 import { useT } from "@/lib/i18n";
 import { cn, taka } from "@/lib/utils";
 import { useCart, useStore } from "@/store";
@@ -41,6 +40,7 @@ export function QtyStepper({ value, max, onChange, className }) {
 
 export function useOptionText() {
   const { t } = useT();
+  const swatches = useStore((s) => s.swatches);
   return (o = {}) => [o.color && t(o.color, swatches[o.color]?.bn ?? o.color), o.storage].filter(Boolean).join(", ");
 }
 
@@ -99,7 +99,7 @@ export function CartSheet({ open, onOpenChange }) {
   const cart = useCart();
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <SheetContent title={t(`Cart (${cart.count})`, `কার্ট (${cart.count})`)}>
+      <SheetContent title={t("Cart ({0})", "কার্ট ({0})", cart.count)}>
         {cart.lines.length === 0 ? (
           <EmptyCart />
         ) : (

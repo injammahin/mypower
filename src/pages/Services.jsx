@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { Done, useForm, useRules } from "@/components/site/EnquiryForm";
+import { Done, useForm, useRules, useSend } from "@/components/site/EnquiryForm";
+import { Rich } from "@/components/site/Rich";
 import { PageHead } from "@/components/site/PageHead";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/controls";
@@ -8,6 +9,7 @@ import { Field, Input, Textarea } from "@/components/ui/form";
 import { Select } from "@/components/ui/select";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { categoryArt } from "@/data/photos";
+import { emiLengths } from "@/data/content";
 import { useSeo, useT } from "@/lib/i18n";
 import { cn, normalizeMobile, readPhoto, taka } from "@/lib/utils";
 import { useStore } from "@/store";
@@ -18,24 +20,28 @@ const useProductOptions = () => {
   return products.filter((p) => p.status === "published").map((p) => ({ value: p.id, label: pick(p.name) }));
 };
 const useMe = () => {
-  const { user, profiles } = useStore();
-  return { name: profiles[user]?.name ?? "", mobile: user ?? "" };
+  const me = useStore((s) => s.me);
+  return { name: me?.name ?? "", mobile: me?.mobile ?? "" };
 };
+
+const noProduct = { id: "", name: "", art: { type: "battery" }, variants: [{ price: 0 }] }; // while the shop is still empty
 
 export function Emi() {
   const { t, pick } = useT();
   const r = useRules();
   const [params] = useSearchParams();
-  const { products, settings, branches: allBranches, addRequest } = useStore();
+  const { products, settings, branches: allBranches } = useStore();
+  const send = useSend();
   const branches = allBranches.filter((b) => b.active);
-  const options = useProductOptions();
+  const batteries = products.filter((p) => p.pack && p.status === "published"); // EMI is for batteries only
+  const options = batteries.map((p) => ({ value: p.id, label: pick(p.name) }));
   const [pid, setPid] = useState(params.get("product") ?? "p3");
   const [down, setDown] = useState(20);
-  const tenures = [...new Set(String(settings.emiMonths).split(/[^\d]+/).map(Number).filter((n) => n > 0 && n <= 60))];
+  const tenures = emiLengths(settings);
   const [picked, setMonths] = useState(6);
   const months = tenures.includes(picked) ? picked : (tenures[0] ?? 6);
   const [sent, setSent] = useState(null);
-  const product = products.find((p) => p.id === pid) ?? products[0];
+  const product = batteries.find((p) => p.id === pid) ?? batteries[0] ?? products[0] ?? noProduct;
   const price = product.variants[0].sale ?? product.variants[0].price;
   const upfront = Math.round((price * down) / 100);
   const financed = (price - upfront) * (1 + settings.emiCharge / 100);
@@ -43,9 +49,9 @@ export function Emi() {
   const f = useForm(
     { ...useMe(), branch: branches.length === 1 ? branches[0].id : "", notes: "" },
     (v) => ({ name: r.required(v.name), mobile: r.mobile(v.mobile) }),
-    (v) =>
+    async (v) =>
       setSent(
-        addRequest("emi", { ...v, mobile: normalizeMobile(v.mobile), product: product.name.en, pid: product.id, tenure: months, down: upfront, price }),
+        await send("emi", { ...v, mobile: normalizeMobile(v.mobile), product: product.name.en, pid: product.id, tenure: months, down: upfront, price }),
       ),
   );
   return (
@@ -102,7 +108,7 @@ export function Emi() {
             </p>
             <p className="mt-2 text-sm text-muted-foreground">
               {settings.emiCharge > 0
-                ? t(`Includes an indicative ${settings.emiCharge}% charge. `, `আনুমানিক ${settings.emiCharge}% চার্জসহ। `)
+                ? t("Includes an indicative {0}% charge. ", "আনুমানিক {0}% চার্জসহ। ", settings.emiCharge)
                 : t("Bank or partner charges are not included. ", "ব্যাংক বা পার্টনারের চার্জ যোগ করা হয়নি। ")}
               {t("The financing partner sets the final terms.", "চূড়ান্ত শর্ত ফাইন্যান্সিং পার্টনার ঠিক করবে।")}
             </p>
@@ -116,10 +122,7 @@ export function Emi() {
               onReset={() => setSent(null)}
               resetLabel={t("New request", "নতুন অনুরোধ")}
             >
-              {t(
-                `Reference ${sent}. We call you to discuss documents and terms. This is not an approval.`,
-                `রেফারেন্স ${sent}। কাগজপত্র ও শর্ত জানাতে আমরা কল করব। এটি অনুমোদন নয়।`,
-              )}
+              {t("Reference {0}. We call you to discuss documents and terms. This is not an approval.", "রেফারেন্স {0}। কাগজপত্র ও শর্ত জানাতে আমরা কল করব। এটি অনুমোদন নয়।", sent)}
             </Done>
           ) : (
             <form noValidate onSubmit={f.submit} className="grid gap-4">
@@ -145,7 +148,7 @@ export function Emi() {
               <Field label={t("Notes (optional)", "নোট (ঐচ্ছিক)")}>
                 <Textarea rows={3} {...f.bind("notes")} />
               </Field>
-              <Button type="submit" variant="default" size="lg">
+              <Button type="submit" variant="default" size="lg" disabled={f.busy}>
                 {t("Submit request", "অনুরোধ জমা দিন")}
               </Button>
             </form>
@@ -173,10 +176,10 @@ export function Emi() {
             </p>
           )}
           {pick(settings.emiNotes) && (
-            <p className="border-t py-5">
+            <div className="border-t py-5">
               <span className="block text-sm text-muted-foreground">{t("Who can apply", "কারা আবেদন করতে পারেন")}</span>
-              {pick(settings.emiNotes)}
-            </p>
+              <Rich>{pick(settings.emiNotes)}</Rich>
+            </div>
           )}
         </div>
       </section>
@@ -184,7 +187,7 @@ export function Emi() {
   );
 }
 
-/** One photo with a request. It is made small enough to keep in the browser; the live site uploads the original. */
+/** One photo with a request. It is made smaller here and uploaded together with the form. */
 function PhotoField({ label, value, onChange, className }) {
   const { t } = useT();
   const [error, setError] = useState("");
@@ -200,7 +203,8 @@ function PhotoField({ label, value, onChange, className }) {
             setError("");
             if (!file) return onChange(null);
             try {
-              onChange({ name: file.name, src: await readPhoto(file, 900) });
+              const blob = await readPhoto(file, 1400);
+              onChange({ name: file.name, blob, src: URL.createObjectURL(blob) });
             } catch {
               onChange(null);
               setError(t("We cannot read that file. Choose a photo.", "ফাইলটি পড়া যাচ্ছে না। একটি ছবি বেছে নিন।"));
@@ -216,7 +220,8 @@ function PhotoField({ label, value, onChange, className }) {
 function RegisterForm() {
   const { t } = useT();
   const r = useRules();
-  const { products, branches, addRequest } = useStore();
+  const { products, branches } = useStore();
+  const send = useSend();
   const { pick } = useT();
   const options = useProductOptions();
   const [sent, setSent] = useState(null);
@@ -230,9 +235,9 @@ function RegisterForm() {
       serial: r.required(v.serial),
       date: r.required(v.date) ?? (v.date > today ? t("Choose today or an earlier date", "আজ বা আগের তারিখ দিন") : null),
     }),
-    (v) =>
+    async (v) =>
       setSent(
-        addRequest("warranty", {
+        await send("warranty", {
           ...v,
           mobile: normalizeMobile(v.mobile),
           product: products.find((p) => p.id === v.pid).name.en,
@@ -246,7 +251,7 @@ function RegisterForm() {
         onReset={() => setSent(null)}
         resetLabel={t("Register another", "আরেকটি রেজিস্টার করুন")}
       >
-        {t(`Reference ${sent}. Keep it for any future claim.`, `রেফারেন্স ${sent}। ভবিষ্যতে দাবির জন্য রেখে দিন।`)}
+        {t("Reference {0}. Keep it for any future claim.", "রেফারেন্স {0}। ভবিষ্যতে দাবির জন্য রেখে দিন।", sent)}
       </Done>
     );
   return (
@@ -295,7 +300,7 @@ function RegisterForm() {
         value={f.values.file}
         onChange={(v) => f.set("file", v)}
       />
-      <Button type="submit" size="lg" className="justify-self-start">
+      <Button type="submit" size="lg" className="justify-self-start" disabled={f.busy}>
         {t("Register product", "পণ্য রেজিস্টার করুন")}
       </Button>
     </form>
@@ -305,7 +310,7 @@ function RegisterForm() {
 function ClaimForm() {
   const { t } = useT();
   const r = useRules();
-  const { requests, addRequest } = useStore();
+  const send = useSend();
   const [sent, setSent] = useState(null);
   const issues = [
     ["Does not charge", "চার্জ হয় না"],
@@ -323,15 +328,12 @@ function ClaimForm() {
       issue: r.required(v.issue),
       text: r.required(v.text),
     }),
-    (v) => {
-      const reg = requests.find((x) => x.id === v.ref.trim().toUpperCase());
-      setSent(addRequest("claim", { ...v, mobile: normalizeMobile(v.mobile), product: reg?.product ?? v.ref, registration: reg?.id }));
-    },
+    async (v) => setSent(await send("claim", { ...v, mobile: normalizeMobile(v.mobile), product: v.ref })),
   );
   if (sent)
     return (
       <Done title={t("Claim sent", "দাবি জমা হয়েছে")} onReset={() => setSent(null)} resetLabel={t("New claim", "নতুন দাবি")}>
-        {t(`Reference ${sent}. See its status in your account.`, `রেফারেন্স ${sent}। অবস্থা দেখুন আপনার অ্যাকাউন্টে।`)}
+        {t("Reference {0}. See its status in your account.", "রেফারেন্স {0}। অবস্থা দেখুন আপনার অ্যাকাউন্টে।", sent)}
       </Done>
     );
   return (
@@ -362,7 +364,7 @@ function ClaimForm() {
         value={f.values.file}
         onChange={(v) => f.set("file", v)}
       />
-      <Button type="submit" size="lg" className="justify-self-start">
+      <Button type="submit" size="lg" className="justify-self-start" disabled={f.busy}>
         {t("Send claim", "দাবি পাঠান")}
       </Button>
     </form>
@@ -412,7 +414,7 @@ export function Support() {
               {p?.body.map(({ heading, text }) => (
                 <section key={heading.en} className="mb-6">
                   <h2 className="text-xl">{pick(heading)}</h2>
-                  <p className="mt-1 text-lg">{pick(text)}</p>
+                  <Rich className="mt-1 text-lg">{pick(text)}</Rich>
                 </section>
               ))}
               <Link to="/policy/warranty" className="font-medium text-primary underline">

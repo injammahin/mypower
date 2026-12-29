@@ -3,7 +3,7 @@ import { DownloadIcon, PrinterIcon } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { Empty, Facts, Filters, Page, Panel, Pick, Search, StatusBadge, act, orderTone, payTone, useCan } from "./shared";
+import { Busy, Empty, Facts, Filters, Page, Panel, Pick, Search, StatusBadge, act, orderTone, payTone, useCan } from "./shared";
 import { Button } from "@/components/ui/button";
 import { Dialog, SheetContent } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/form";
@@ -29,7 +29,7 @@ const verbs = {
 };
 const payWays = ["Cash", "bKash", "Nagad", "Card", "Bank transfer"].map((v) => ({ value: v, label: v }));
 
-/** The message staff send by hand. On the live site the server sends it by SMS or email as well. */
+/** The message staff send by hand. */
 const message = (o) =>
   ({
     pending: `we received your MyPower order ${o.no}. We are calling you to confirm it.`,
@@ -53,6 +53,7 @@ function MoneyForm({ order, refund }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ amount: "", method: "Cash", ref: "", reason: "" });
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   if (most <= 0) return null;
   if (!open)
     return (
@@ -72,10 +73,12 @@ function MoneyForm({ order, refund }) {
     <form
       noValidate
       className="grid w-full grid-cols-2 gap-3 rounded-lg border p-4"
-      onSubmit={(e) => {
+      onSubmit={async (e) => {
         e.preventDefault();
+        setBusy(true);
         const data = { amount: Math.round(+f.amount), ref: f.ref.trim() };
-        const r = refund ? refundOrder(order.no, { ...data, reason: f.reason }) : recordPayment(order.no, { ...data, method: f.method });
+        const r = await (refund ? refundOrder(order.no, { ...data, reason: f.reason }) : recordPayment(order.no, { ...data, method: f.method }));
+        setBusy(false);
         if (r.error) return setError(r.error);
         toast.success(refund ? "Refund recorded" : "Payment recorded");
         setOpen(false);
@@ -101,7 +104,7 @@ function MoneyForm({ order, refund }) {
           {error}
         </p>
       )}
-      <Button type="submit" size="sm">
+      <Button type="submit" size="sm" disabled={busy}>
         {refund ? "Record refund" : "Save payment"}
       </Button>
       <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
@@ -114,14 +117,14 @@ function MoneyForm({ order, refund }) {
 function OrderPanel({ order }) {
   const { branches, staff, setOrderStatus, assignBranch, patchOrder } = useStore();
   const allowed = useCan();
-  const mayUpdate = allowed("order.update_status");
+  const mayUpdate = allowed("orders.update");
   const [ask, setAsk] = useState(null); // the status that still needs a reason
   const [reason, setReason] = useState("");
   const pay = order.payment;
   const { paid, refunded } = paidOf(order);
-  const moves = nextStatuses(order).filter((s) => allowed(reasonNeeded.includes(s) ? "order.cancel" : "order.update_status"));
-  const move = (status, note) => {
-    if (act(setOrderStatus(order.no, status, note), ["cancelled", "returned"].includes(status) ? "Saved. The stock is back." : `Order is now: ${orderStatuses[status].en}`)) {
+  const moves = nextStatuses(order).filter((s) => allowed(reasonNeeded.includes(s) ? "orders.cancel" : "orders.update"));
+  const move = async (status, note) => {
+    if (await act(setOrderStatus(order.no, status, note), ["cancelled", "returned"].includes(status) ? "Saved. The stock is back." : `Order is now: ${orderStatuses[status].en}`)) {
       setAsk(null);
       setReason("");
     }
@@ -139,27 +142,24 @@ function OrderPanel({ order }) {
       {moves.length > 0 && (
         <div className="flex flex-wrap gap-2">
           {moves.map((s) => (
-            <Button key={s} variant={reasonNeeded.includes(s) ? "destructive" : "default"} onClick={() => (reasonNeeded.includes(s) ? setAsk(s) : move(s))}>
+            <Busy key={s} variant={reasonNeeded.includes(s) ? "destructive" : "default"} onClick={() => (reasonNeeded.includes(s) ? setAsk(s) : move(s))}>
               {order.status === "return_requested" && s !== "returned" ? "Decline return" : verbs[s]}
-            </Button>
+            </Busy>
           ))}
         </div>
       )}
       {ask && (
         <form
           className="grid gap-3 rounded-lg border p-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            move(ask, reason);
-          }}
+          onSubmit={(e) => e.preventDefault()}
         >
           <Field label={`Reason: ${verbs[ask].toLowerCase()}`} hint="Saved with the order and in the audit log">
             <Textarea autoFocus rows={2} value={reason} onChange={(e) => setReason(e.target.value)} />
           </Field>
           <div className="flex gap-2">
-            <Button type="submit" size="sm" variant="destructive" disabled={!reason.trim()}>
+            <Busy size="sm" variant="destructive" disabled={!reason.trim()} onClick={() => move(ask, reason)}>
               {verbs[ask]}
-            </Button>
+            </Busy>
             <Button size="sm" variant="ghost" onClick={() => setAsk(null)}>
               Go back
             </Button>
@@ -237,6 +237,7 @@ function OrderPanel({ order }) {
         <Facts
           rows={[
             ["Method", paymentMethods[pay.method]?.en],
+            ["EMI months", pay.months],
             ["Received", taka(paid)],
             ["Refunded", refunded ? taka(refunded) : ""],
             ["Advance asked", order.totals.advance ? taka(order.totals.advance) : ""],
@@ -257,7 +258,7 @@ function OrderPanel({ order }) {
         )}
         <div className="mt-4 flex flex-wrap gap-2">
           {mayUpdate && !["cancelled", "returned"].includes(order.status) && <MoneyForm order={order} />}
-          {allowed("order.cancel") && <MoneyForm order={order} refund />}
+          {allowed("orders.cancel") && <MoneyForm order={order} refund />}
         </div>
       </Block>
 
@@ -277,7 +278,7 @@ function OrderPanel({ order }) {
               disabled={!mayUpdate}
               value={order.assignee ?? "none"}
               onValueChange={(v) => act(patchOrder(order.no, { assignee: v === "none" ? null : v }), "Saved")}
-              options={[{ value: "none", label: "Nobody yet" }, ...staff.filter((u) => u.active && ["super", "orders", "inventory"].includes(u.role)).map((u) => ({ value: u.id, label: u.name }))]}
+              options={[{ value: "none", label: "Nobody yet" }, ...staff.filter((u) => u.active).map((u) => ({ value: u.id, label: u.name }))]}
             />
           </Field>
           {order.fulfilment !== "pickup" && (

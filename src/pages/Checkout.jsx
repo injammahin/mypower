@@ -1,20 +1,19 @@
 import { Icon } from "@/components/ui/icon";
-import { CheckIcon, CreditCardIcon, HandCoinsIcon, LockIcon, BanknoteIcon } from "lucide-react";
+import { CheckIcon, ClipboardListIcon, CreditCardIcon, HandCoinsIcon, LockIcon, BanknoteIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { CouponBox, Totals } from "./Cart";
 import { EmptyCart, useOptionText } from "@/components/site/CartSheet";
-import { useForm, useRules } from "@/components/site/EnquiryForm";
+import { Done, useForm, useRules, useSend, useServerError } from "@/components/site/EnquiryForm";
 import { PageHead } from "@/components/site/PageHead";
 import { ProductArt } from "@/components/site/ProductArt";
 import { Button } from "@/components/ui/button";
 import { RadioCard, RadioGroup } from "@/components/ui/controls";
-import { Dialog, DialogContent } from "@/components/ui/dialog";
 import { Field, Input, Textarea } from "@/components/ui/form";
 import { Select } from "@/components/ui/select";
 import { divisions } from "@/data/locations";
-import { paymentMethods } from "@/data/content";
+import { emiLengths, paymentMethods, waysToPay } from "@/data/content";
 import { useSeo, useT } from "@/lib/i18n";
 import { cn, normalizeMobile, taka, track, uid } from "@/lib/utils";
 import { useCart, useStore } from "@/store";
@@ -105,23 +104,28 @@ export default function Checkout() {
   const navigate = useNavigate();
   const r = useRules();
   const options = useOptionText();
-  const { user, profiles, settings, branches: allBranches, placeOrder } = useStore();
+  const { me: profile, settings, branches: allBranches, placeOrder, clearCart } = useStore();
+  const tell = useServerError();
+  const send = useSend();
   const branches = allBranches.filter((b) => b.active);
-  const profile = profiles[user];
   const saved = profile?.addresses ?? [];
   const home = saved.find((a) => a.isDefault) ?? saved[0];
   const [step, setStep] = useState(1);
-  const [payment, setPayment] = useState(settings.payCod ? "cod" : settings.payOnline ? "online" : "emi");
+  const [chosen, setPayment] = useState(null);
+  const tenures = emiLengths(settings);
+  const [picked, setMonths] = useState(6);
+  const months = tenures.includes(picked) ? picked : (tenures[0] ?? 6);
+  const [requested, setRequested] = useState(null);
   const [how, setHow] = useState("delivery");
   const [branch, setBranch] = useState(branches[0]?.id);
-  const [gateway, setGateway] = useState(false);
-  const busy = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const placed = useRef(false); // the cart is empty after ordering, before the next page opens
   const [key] = useState(uid); // one visit, one order
   const pickup = settings.pickup && how === "pickup" && branches.length > 0;
   useSeo(t("Checkout", "চেকআউট"), undefined, { noindex: true });
 
   const contact = useForm(
-    { name: profile?.name ?? "", mobile: user ?? "", email: profile?.email ?? "" },
+    { name: profile?.name ?? "", mobile: profile?.mobile ?? "", email: profile?.email ?? "" },
     (v) => ({ name: r.required(v.name), mobile: r.mobile(v.mobile), email: r.email(v.email) }),
     () => setStep(2),
   );
@@ -135,11 +139,25 @@ export default function Checkout() {
     },
   );
   const cart = useCart({ district: address.values.district, pickup });
+  const ways = waysToPay(settings, cart);
+  const payment = ways.includes(chosen) ? chosen : ways[0];
+  const viaGateway = payment === "online" || payment === "emi";
   useEffect(() => {
     if (cart.lines.length) track("begin_checkout", { value: cart.subtotal, currency: "BDT", items_count: cart.count });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (!cart.lines.length && !busy.current)
+  if (requested)
+    return (
+      <>
+        <PageHead title={t("Checkout", "চেকআউট")} />
+        <div className="wrap max-w-4xl! pt-10">
+          <Done title={t("Request submitted", "অনুরোধ জমা হয়েছে")}>
+            {t("Your reference is {0}. We call you to confirm the battery, the price and how to pay.", "আপনার রেফারেন্স {0}। ব্যাটারি, দাম ও পেমেন্ট নিশ্চিত করতে আমরা কল করব।", requested)}
+          </Done>
+        </div>
+      </>
+    );
+  if (!cart.lines.length && !placed.current)
     return (
       <>
         <PageHead title={t("Checkout", "চেকআউট")} />
@@ -147,11 +165,28 @@ export default function Checkout() {
       </>
     );
 
-  const finish = () => {
-    if (busy.current) return; // one click, one order
-    busy.current = true;
+  /** Sends the cart as a request: nothing is paid and no stock is held until staff call back. */
+  const sendRequest = async () => {
+    setBusy(true);
+    const { note } = address.values;
+    const id = await send("enquiry", {
+      name: contact.values.name.trim(),
+      mobile: normalizeMobile(contact.values.mobile),
+      product: cart.lines.map((l) => `${l.product.name.en} × ${l.qty}`).join(", "),
+      pid: cart.lines[0].product.id,
+      price: cart.total,
+      message: ["Battery request from checkout", `${pickup ? "Pick up from" : "Address"}: ${pickup ? branches.find((b) => b.id === branch)?.name.en : place}`, contact.values.email, note.trim()].filter(Boolean).join("\n"),
+    });
+    setBusy(false);
+    if (!id) return;
+    setRequested(id);
+    clearCart();
+  };
+  const finish = async () => {
+    setBusy(true); // one click, one order
+    placed.current = true;
     const { note, ...addr } = address.values;
-    const res = placeOrder({
+    const res = await placeOrder({
       key,
       expected: cart.total,
       customer: { ...contact.values, name: contact.values.name.trim(), mobile: normalizeMobile(contact.values.mobile) },
@@ -159,39 +194,51 @@ export default function Checkout() {
       pickup,
       branch: pickup ? branch : null,
       payment,
+      months: payment === "emi" ? months : undefined,
       note: note.trim(),
     });
     if (res.error) {
-      busy.current = false;
-      setGateway(false);
+      placed.current = false;
+      setBusy(false);
       toast.error(
-        res.error === "stock"
-          ? t(`${pick(res.name)} no longer has enough stock. Change the quantity in your cart.`, `${pick(res.name)} এর স্টক কমে গেছে। কার্টে পরিমাণ কমান।`)
-          : t(`The total has changed to ${taka(res.total)}. Check the summary, then order again.`, `মোট দাম বদলে ${taka(res.total)} হয়েছে। হিসাব দেখে আবার অর্ডার করুন।`),
+        res.code === "stock"
+          ? t("{0} no longer has enough stock. Change the quantity in your cart.", "{0} এর স্টক কমে গেছে। কার্টে পরিমাণ কমান।", pick(res.name))
+          : res.code === "price"
+            ? t("The total has changed to {0}. Check the summary, then order again.", "মোট দাম বদলে {0} হয়েছে। হিসাব দেখে আবার অর্ডার করুন।", taka(res.total))
+            : tell(res),
       );
       return;
     }
-    navigate(`/order/${res.order.no}`, { replace: true });
+    navigate(`/order/${res.order.no}`, { replace: true, state: { pay: viaGateway } });
   };
+  const methodName = (k) =>
+    k === "request"
+      ? t("Request form", "অনুরোধ ফর্ম")
+      : k === "online" && cart.onlyBattery
+        ? t("Full payment (SSLCommerz)", "সম্পূর্ণ পেমেন্ট (SSLCommerz)")
+        : k === "emi"
+          ? t("EMI (SSLCommerz)", "কিস্তি / EMI (SSLCommerz)")
+          : pick(paymentMethods[k]);
   const methods = [
-    settings.payCod && ["cod", BanknoteIcon, pickup ? t("Pay when you collect the product.", "পণ্য নেওয়ার সময় টাকা দিন।") : t("Pay when the product reaches you.", "পণ্য হাতে পেয়ে টাকা দিন।")],
-    settings.payOnline && [
+    ["cod", BanknoteIcon, pickup ? t("Pay when you collect the product.", "পণ্য নেওয়ার সময় টাকা দিন।") : t("Pay when the product reaches you.", "পণ্য হাতে পেয়ে টাকা দিন।")],
+    [
       "online",
       CreditCardIcon,
-      t("Mobile wallet or card, on the payment provider's page. Simulated in this demo.", "মোবাইল ওয়ালেট বা কার্ড, পেমেন্ট প্রোভাইডারের পেজে। এই ডেমোতে সিমুলেশন।"),
+      t("Card, bKash, Nagad or bank, on SSLCommerz's secure page.", "কার্ড, বিকাশ, নগদ বা ব্যাংক, SSLCommerz এর নিরাপদ পেজে।"),
     ],
-    settings.payEmi && [
+    [
       "emi",
       HandCoinsIcon,
-      t("We call you to discuss terms. This is a request, not an approval.", "শর্ত জানাতে আমরা কল করব। এটি অনুরোধ, অনুমোদন নয়।"),
+      t("Monthly instalments on a bank card. Your bank sets the final terms.", "ব্যাংক কার্ডে মাসিক কিস্তি। চূড়ান্ত শর্ত আপনার ব্যাংক ঠিক করে।"),
     ],
-  ].filter(Boolean);
+    ["request", ClipboardListIcon, t("Pay nothing now. Send a request and we call you.", "এখন কোনো টাকা নয়। অনুরোধ পাঠান, আমরা কল করব।")],
+  ].filter(([k]) => ways.includes(k));
   const v = address.values;
   const place = pickup
-    ? t(`Pick up from ${pick(branches.find((b) => b.id === branch)?.name)}`, `${pick(branches.find((b) => b.id === branch)?.name)} থেকে সংগ্রহ`)
+    ? t("Pick up from {0}", "{0} থেকে সংগ্রহ", pick(branches.find((b) => b.id === branch)?.name))
     : [v.line, v.area, v.district, v.postcode].filter(Boolean).join(", ");
   const steps = [t("Contact", "যোগাযোগ"), t("Delivery", "ডেলিভারি"), t("Payment", "পেমেন্ট"), t("Review", "যাচাই")];
-  const summaries = [`${contact.values.name}, ${contact.values.mobile}`, place, pick(paymentMethods[payment])];
+  const summaries = [`${contact.values.name}, ${contact.values.mobile}`, place, methodName(payment) + (payment === "emi" ? t(", {0} months", ", {0} মাস", months) : "")];
   const stepProps = (n) => ({ n, title: steps[n - 1], active: step === n, done: step > n, onEdit: () => setStep(n), summary: summaries[n - 1] });
 
   return (
@@ -255,12 +302,37 @@ export default function Checkout() {
                 <RadioCard key={k} value={k}>
                   <span className="flex items-center gap-3 text-lg">
                     <Icon icon={icon} className="w-6 text-teal" />
-                    {pick(paymentMethods[k])}
+                    {methodName(k)}
                   </span>
                   <span className="text-muted-foreground">{text}</span>
                 </RadioCard>
               ))}
             </RadioGroup>
+            {payment === "emi" && (
+              <div className="mt-5">
+                <p className="mb-2 font-medium">{t("Months", "মাস")}</p>
+                <div role="radiogroup" aria-label={t("Months", "মাস")} className="grid grid-cols-4 gap-2">
+                  {tenures.map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={m === months}
+                      onClick={() => setMonths(m)}
+                      className={cn(
+                        "rounded-lg border border-input py-3 text-xl font-medium",
+                        m === months && "border-primary bg-primary text-primary-foreground",
+                      )}
+                    >
+                      {m}
+                    </button>
+                  ))}
+                </div>
+                <p className="mt-3 text-muted-foreground" aria-live="polite">
+                  {t("About, per month", "প্রতি মাসে আনুমানিক")}: {taka((cart.total * (1 + settings.emiCharge / 100)) / months)}
+                </p>
+              </div>
+            )}
             <Button
               size="lg"
               className="mt-6"
@@ -276,17 +348,20 @@ export default function Checkout() {
             <p className="text-muted-foreground">
               {t("Check the products, address and total. Prices and stock are checked once more when you order.", "পণ্য, ঠিকানা ও মোট দাম দেখে নিন। অর্ডারের সময় দাম ও স্টক আবার যাচাই হবে।")}
             </p>
-            {cart.advance > 0 && (
+            {cart.advance > 0 && !viaGateway && (
               <p className="mt-4 rounded-lg bg-muted p-4">
-                {t(
-                  `A battery order is confirmed after an advance of ${taka(cart.advance)}. We call you about how to pay it.`,
-                  `${taka(cart.advance)} অগ্রিম পেলে ব্যাটারির অর্ডার নিশ্চিত হয়। কীভাবে দেবেন তা আমরা কল করে জানাব।`,
-                )}
+                {t("A battery order is confirmed after an advance of {0}. We call you about how to pay it.", "{0} অগ্রিম পেলে ব্যাটারির অর্ডার নিশ্চিত হয়। কীভাবে দেবেন তা আমরা কল করে জানাব।", taka(cart.advance))}
               </p>
             )}
-            <Button size="lg" className="mt-6 w-full sm:w-auto" onClick={() => (payment === "online" ? setGateway(true) : finish())}>
+            <Button size="lg" className="mt-6 w-full sm:w-auto" disabled={busy} onClick={() => (payment === "request" ? sendRequest() : finish())}>
               <Icon icon={LockIcon} />
-              {payment === "online" ? t(`Pay ${taka(cart.total)}`, `${taka(cart.total)} পেমেন্ট করুন`) : t(`Place order, ${taka(cart.total)}`, `অর্ডার করুন, ${taka(cart.total)}`)}
+              {payment === "request"
+                ? t("Submit request", "অনুরোধ জমা দিন")
+                : payment === "emi"
+                  ? t("Continue to EMI payment", "EMI পেমেন্টে যান")
+                  : payment === "online"
+                    ? t("Pay {0}", "{0} পেমেন্ট করুন", taka(cart.total))
+                    : t("Place order, {0}", "অর্ডার করুন, {0}", taka(cart.total))}
             </Button>
             <p className="mt-4 text-sm text-muted-foreground">
               {t("By ordering you accept the", "অর্ডার করলে আপনি মেনে নিচ্ছেন আমাদের")}{" "}
@@ -317,31 +392,6 @@ export default function Checkout() {
           <Totals cart={cart} />
         </aside>
       </div>
-      <Dialog open={gateway} onOpenChange={setGateway}>
-        <DialogContent
-          title={t("Payment simulation", "পেমেন্ট সিমুলেশন")}
-          description={t(
-            "The real payment provider's page opens here once MyPower signs with a gateway. No money moves in this demo.",
-            "মাই পাওয়ার কোনো গেটওয়ের সাথে চুক্তি করলে এখানে তাদের আসল পেজ খুলবে। এই ডেমোতে কোনো টাকা কাটা হয় না।",
-          )}
-        >
-          <p className="rounded-lg bg-muted p-5 text-center text-2xl tabular-nums">{taka(cart.total)}</p>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Button
-              variant="outline"
-              onClick={() => {
-                setGateway(false);
-                toast.error(
-                  t("Payment failed. Your cart is unchanged, so you can try again.", "পেমেন্ট হয়নি। আপনার কার্ট আগের মতোই আছে, আবার চেষ্টা করুন।"),
-                );
-              }}
-            >
-              {t("Simulate failure", "ব্যর্থ পেমেন্ট")}
-            </Button>
-            <Button onClick={finish}>{t("Simulate success", "সফল পেমেন্ট")}</Button>
-          </div>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }

@@ -44,24 +44,6 @@ export const photoByType = {
   case: "case",
 };
 
-/** These licences ask for a visible credit. The other stock photos are under the Unsplash licence, which does not. */
-export const photoCredits = [
-  {
-    title: "Toto Rickshaw, Howrah",
-    by: "Biswarup Ganguly",
-    link: "https://commons.wikimedia.org/w/index.php?curid=33437871",
-    license: "CC BY 3.0",
-    licenseUrl: "https://creativecommons.org/licenses/by/3.0/",
-  },
-  {
-    title: "Portable power bank",
-    by: "androidPT.Oficial",
-    link: "https://www.flickr.com/photos/123670378@N02/14110619209",
-    license: "CC BY 2.0",
-    licenseUrl: "https://creativecommons.org/licenses/by/2.0/",
-  },
-];
-
 /** The picture for each seed category: a cut-out for small places and a dark scene for the large cards. */
 export const categoryArt = {
   "lithium-batteries": { art: { type: "battery", img: "b64l" } },
